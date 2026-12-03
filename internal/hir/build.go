@@ -200,12 +200,14 @@ func (b *Builder) expr(n *ast.Node) *Expr {
 				Span:     prop.Span(),
 			})
 		}
+	case "Await":
+		e = &Expr{Kind: ExprAwait, Operand: b.expr(n.Expression)}
 	case "FunctionExpression":
 		body := b.block(n.Body)
 		if n.Body != nil && n.Body.Kind != "Block" {
 			body = &Block{Span: n.Body.Span(), Statements: []*Stmt{{Kind: StmtReturn, Span: n.Body.Span(), Expr: b.expr(n.Body)}}}
 		}
-		e = &Expr{Kind: ExprFunction, Params: b.params(n.Parameters), Body: body}
+		e = &Expr{Kind: ExprFunction, Async: n.HasModifier("AsyncKeyword"), Params: b.params(n.Parameters), Body: body}
 	case "Template":
 		e = &Expr{Kind: ExprString, Text: ""}
 	default:
@@ -254,6 +256,12 @@ func (b *Builder) block(n *ast.Node) *Block {
 		return nil
 	}
 	blk := &Block{Span: n.Span()}
+	if n.Kind != "Block" {
+		if built := b.statement(n); built != nil {
+			blk.Statements = append(blk.Statements, built)
+		}
+		return blk
+	}
 	for _, s := range n.Statements {
 		if built := b.statement(s); built != nil {
 			blk.Statements = append(blk.Statements, built)
@@ -298,6 +306,7 @@ func (b *Builder) statement(n *ast.Node) *Stmt {
 			Name:     nodeName(declarationName(n)),
 			Symbol:   symbolOf(declarationName(n)),
 			Type:     n.Type,
+			Async:    n.HasModifier("AsyncKeyword"),
 			Params:   b.params(n.Parameters),
 			Body:     b.block(n.Body),
 			Span:     n.Span(),
@@ -326,6 +335,7 @@ func (b *Builder) statement(n *ast.Node) *Stmt {
 				member.Init = b.expr(m.Initializer)
 			case "Method":
 				member.Kind = DeclMethod
+				member.Async = m.HasModifier("AsyncKeyword")
 				member.Params = b.params(m.Parameters)
 				member.Body = b.block(m.Body)
 			default:

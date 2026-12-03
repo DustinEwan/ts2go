@@ -40,12 +40,14 @@ type Result struct {
 }
 
 type walker struct {
-	diags  *diag.Bag
-	decls  map[string]Decl
-	syms   map[string]frontendast.Symbol
-	depth  int
-	class  bool
-	method bool
+	diags      *diag.Bag
+	decls      map[string]Decl
+	syms       map[string]frontendast.Symbol
+	depth      int
+	class      bool
+	method     bool
+	awaitable  bool
+	awaitStack []bool
 }
 
 var ambientAllowed = map[string]bool{
@@ -97,7 +99,7 @@ func Validate(snapshot *frontendast.Snapshot, entry string) Result {
 	if snapshot.Symbols != nil {
 		r.Symbols = snapshot.Symbols
 	}
-	w := &walker{diags: &r.Diagnostics, decls: r.Declarations, syms: r.Symbols}
+	w := &walker{diags: &r.Diagnostics, decls: r.Declarations, syms: r.Symbols, awaitable: true}
 
 	for _, d := range snapshot.Diagnostics {
 		if strings.EqualFold(d.Category, "Error") {
@@ -173,6 +175,31 @@ func hasModifier(n *frontendast.Node, name string) bool {
 	return false
 }
 
+func (w *walker) enterFunction(isAsync bool) {
+	w.awaitStack = append(w.awaitStack, w.awaitable)
+	w.depth++
+	w.awaitable = isAsync
+}
+
+func (w *walker) exitFunction() {
+	w.depth--
+	if n := len(w.awaitStack); n > 0 {
+		w.awaitable = w.awaitStack[n-1]
+		w.awaitStack = w.awaitStack[:n-1]
+	}
+}
+
+func (w *walker) noAwait(body func()) {
+	old := w.awaitable
+	w.awaitable = false
+	body()
+	w.awaitable = old
+}
+
+func isPromiseLikeType(t string) bool {
+	return strings.Contains(t, "PromiseLike") || strings.Contains(t, "Thenable")
+}
+
 func (w *walker) declare(n *frontendast.Node, kind DeclKind) {
 	if n == nil {
 		return
@@ -215,15 +242,16 @@ func (w *walker) statement(n *frontendast.Node) {
 			}
 		}
 	case "FunctionDeclaration":
-		if hasModifier(n, "AsyncKeyword") {
-			w.fail("TSG4001", n, "async functions are unsupported in the synchronous core")
-			return
-		}
-		if hasModifier(n, "AsteriskToken") {
-			w.fail("TSG4001", n, "generators are unsupported in the synchronous core")
+		isAsync := hasModifier(n, "AsyncKeyword")
+		if isAsync && hasModifier(n, "AsteriskToken") {
+			w.fail("TSG4001", n, "async generators are unsupported")
 			return
 		}
 		if hasModifier(n, "DeclareKeyword") {
+			if isAsync {
+				w.fail("TSG4001", n, "async ambient declarations are unsupported")
+				return
+			}
 			name := nodeName(declarationName(n))
 			if !ambientAllowed[name] {
 				w.fail("TSG1003", n, "ambient declaration %q is not whitelisted", name)
@@ -234,11 +262,11 @@ func (w *walker) statement(n *frontendast.Node) {
 		}
 		w.declare(declarationName(n), DeclFunction)
 		w.parameters(n.Parameters)
-		w.depth++
+		w.enterFunction(isAsync)
 		if n.Body != nil {
 			w.statement(n.Body)
 		}
-		w.depth--
+		w.exitFunction()
 	case "ClassDeclaration":
 		if len(n.Heritage) > 0 {
 			w.fail("TSG2001", n, "class inheritance is unsupported")
@@ -251,12 +279,13 @@ func (w *walker) statement(n *frontendast.Node) {
 			switch m.Kind {
 			case "PropertyDeclaration":
 				if m.Initializer != nil {
-					w.expression(m.Initializer)
+					w.noAwait(func() { w.expression(m.Initializer) })
 				}
 				w.declare(declarationName(m), DeclProperty)
 			case "Method":
-				if hasModifier(m, "AsyncKeyword") || hasModifier(m, "AsteriskToken") {
-					w.fail("TSG4001", m, "async/generator methods are unsupported")
+				isAsync := hasModifier(m, "AsyncKeyword")
+				if isAsync && hasModifier(m, "AsteriskToken") {
+					w.fail("TSG4001", m, "async generators are unsupported")
 					continue
 				}
 				if hasModifier(m, "GetAccessorKeyword") || hasModifier(m, "SetAccessorKeyword") {
@@ -266,9 +295,11 @@ func (w *walker) statement(n *frontendast.Node) {
 				w.declare(declarationName(m), DeclMethod)
 				w.parameters(m.Parameters)
 				w.method = true
+				w.enterFunction(isAsync)
 				if m.Body != nil {
 					w.statement(m.Body)
 				}
+				w.exitFunction()
 				w.method = false
 			default:
 				w.fail("TSG1003", m, "class member %q is unsupported", m.Kind)
@@ -279,7 +310,7 @@ func (w *walker) statement(n *frontendast.Node) {
 		w.declare(declarationName(n), DeclEnum)
 		for _, m := range n.Members {
 			if m.Initializer != nil {
-				w.expression(m.Initializer)
+				w.noAwait(func() { w.expression(m.Initializer) })
 			}
 		}
 	case "TypeOnlyDeclaration":
@@ -380,7 +411,7 @@ func (w *walker) parameters(params []*frontendast.Node) {
 		}
 		w.declare(name, DeclParameter)
 		if p.Initializer != nil {
-			w.expression(p.Initializer)
+			w.noAwait(func() { w.expression(p.Initializer) })
 		}
 	}
 }
@@ -428,6 +459,20 @@ func (w *walker) expression(n *frontendast.Node) {
 			return
 		}
 		w.expression(n.Operand)
+	case "Await":
+		if !w.awaitable {
+			w.fail("TSG4001", n, "await is only supported in async functions or at program top level")
+			return
+		}
+		if n.Expression == nil {
+			w.fail("TSG5001", n, "await without operand")
+			return
+		}
+		if isPromiseLikeType(n.Expression.Type) {
+			w.fail("TSG3002", n.Expression, "thenables/PromiseLike operands are unsupported; use Promise.resolve")
+			return
+		}
+		w.expression(n.Expression)
 	case "Parenthesized", "TypeWrapper":
 		w.expression(n.Expression)
 	case "Conditional":
@@ -471,12 +516,13 @@ func (w *walker) expression(n *frontendast.Node) {
 			}
 		}
 	case "FunctionExpression":
-		if hasModifier(n, "AsyncKeyword") || hasModifier(n, "AsteriskToken") {
-			w.fail("TSG4001", n, "async/generator expressions are unsupported")
+		isAsync := hasModifier(n, "AsyncKeyword")
+		if isAsync && hasModifier(n, "AsteriskToken") {
+			w.fail("TSG4001", n, "async generators are unsupported")
 			return
 		}
 		w.parameters(n.Parameters)
-		w.depth++
+		w.enterFunction(isAsync)
 		if n.Body != nil {
 			if n.Body.Kind == "Block" {
 				w.statement(n.Body)
@@ -484,7 +530,7 @@ func (w *walker) expression(n *frontendast.Node) {
 				w.expression(n.Body)
 			}
 		}
-		w.depth--
+		w.exitFunction()
 	case "Template":
 		w.fail("TSG1001", n, "template expressions are unsupported; use string concatenation")
 	case "Spread", "ObjectPattern", "ArrayPattern":

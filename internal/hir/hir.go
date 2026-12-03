@@ -20,6 +20,7 @@ const (
 	ExprObject      = "ObjectLiteral"
 	ExprFunction    = "FunctionExpression"
 	ExprConditional = "Conditional"
+	ExprAwait       = "Await"
 
 	JSAdd           = "JS.Add"
 	JSSubtract      = "JS.Subtract"
@@ -84,6 +85,7 @@ type Expr struct {
 	Text     string
 	Name     string
 	Operator string
+	Async    bool
 
 	Left      *Expr
 	Right     *Expr
@@ -139,6 +141,7 @@ type Decl struct {
 	Name     string
 	Symbol   string
 	Type     string
+	Async    bool
 	Init     *Expr
 	Params   []*Param
 	Body     *Block

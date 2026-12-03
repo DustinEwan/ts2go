@@ -88,7 +88,7 @@ func (c *Client) Snapshot(ctx context.Context, inputs []source.Input, compilerOp
 	if err := json.Unmarshal(stdout.Bytes(), &snapshot); err != nil {
 		return nil, fmt.Errorf("decode tsapi response: %w", err)
 	}
-	if snapshot.SchemaVersion != 1 {
+	if snapshot.SchemaVersion != 2 {
 		return nil, fmt.Errorf("unsupported snapshot schema %d", snapshot.SchemaVersion)
 	}
 	for i := range snapshot.Files {

@@ -14,7 +14,7 @@ Other commands: `go run ./cmd/ts2go run ./examples/ops` and
 `go run ./cmd/ts2go explain TSG1001`.
 
 End-to-end fixtures live in
-`examples/{utilities,ops,microtasks,generics,switch,promises,modules,apis,throws}` with
+`examples/{utilities,ops,microtasks,generics,switch,promises,modules,apis,async,throws}` with
 Node reference output in `run.js` and expected output in `testdata/cases/*/run.txt`.
 The frontend snapshot is cached in `<project>/.ts2go/cache.json` and keyed by
 source text, compiler options, cache version, and pinned TypeScript version.

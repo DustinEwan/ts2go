@@ -17,7 +17,7 @@ func TestFixturesEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end fixtures require go build")
 	}
-	for _, name := range []string{"utilities", "ops", "microtasks", "generics", "switch", "promises", "modules", "apis"} {
+	for _, name := range []string{"utilities", "ops", "microtasks", "generics", "switch", "promises", "modules", "apis", "async"} {
 		t.Run(name, func(t *testing.T) {
 			out := t.TempDir()
 			code := cli.Run([]string{"build", filepath.Join("examples", name), "-o", out, "-m", "example.com/ts2go/" + name})

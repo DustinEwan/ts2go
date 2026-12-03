@@ -55,6 +55,37 @@ print(String(add(p.x, p.y)));
 	}
 }
 
+func TestValidAsyncSubset(t *testing.T) {
+	r := validate.Validate(snapshot(t, `
+declare function print(value: string): void;
+async function step(n: number): Promise<number> {
+  await Promise.resolve(0);
+  return n + 1;
+}
+const run = async (x: number): Promise<number> => await step(x);
+class Counter {
+  value = 0;
+  async tick(): Promise<number> {
+    this.value = this.value + 1;
+    await Promise.resolve(0);
+    return this.value;
+  }
+}
+async function loop(): Promise<void> {
+  for (let i = 0; i < 3; i = i + 1) {
+    await run(i);
+    if (i === 1) break;
+  }
+}
+export {};
+const top = await run(1);
+print(String(top));
+`), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("unexpected diagnostics: %s", r.Diagnostics.Render(nil))
+	}
+}
+
 func TestNamespaceMembersFailClosed(t *testing.T) {
 	tests := []struct {
 		name string
@@ -138,7 +169,12 @@ func TestUnsupportedFeaturesFailClosed(t *testing.T) {
 		src  string
 		code string
 	}{
-		{"async", "async function f(): Promise<void> {}", "TSG4001"},
+		{"async generator", "async function* f(): AsyncGenerator<number> {}", "TSG4001"},
+		{"await in sync function", "function f() { return await Promise.resolve(1); }", "TSG4001"},
+		{"PromiseLike operand", "declare function h(): PromiseLike<number>; async function f() { await h(); }", "TSG3002"},
+		{"for await", "async function f(xs: any) { for await (const x of xs) {} }", "TSG4001"},
+		{"await in parameter default", "async function f(x: number = await Promise.resolve(1)) {}", "TSG4001"},
+		{"await in class field", "class C { v = await Promise.resolve(1); } export {};", "TSG4001"},
 		{"eval", "const x = eval(\"1\");", "TSG3001"},
 		{"destructuring", "const { a } = { a: 1 };", "TSG1001"},
 		{"dynamic import", "import(\"x\");", "TSG1001"},

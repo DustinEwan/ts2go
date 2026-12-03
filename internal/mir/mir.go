@@ -10,6 +10,7 @@ type Program struct {
 	Entry      string
 	Names      map[string]string
 	RuntimeOps map[string]string
+	AsyncEntry bool
 }
 
 func (p *Program) Name(symbol, fallback string) string {

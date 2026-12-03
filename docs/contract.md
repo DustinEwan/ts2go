@@ -14,7 +14,7 @@ Versions live in [versions.json](../versions.json):
 - Node conformance oracle: v24.22.2
 - Go: go1.26.8
 - ECMAScript target: ES2020
-- Snapshot schema version: 1
+- Snapshot schema version: 2
 
 ## Semantic target
 
@@ -22,8 +22,9 @@ For accepted programs, generated binaries must match observable behavior of the 
 
 - stdout/stderr and exit status
 - returned/serialized values
-- thrown values
+- thrown values and promise rejection values
 - evaluation and property-enumeration order
+- async suspension/resumption order on the deterministic FIFO microtask queue
 - numeric, string, coercion, array, and object semantics
 
 ## Dependency model

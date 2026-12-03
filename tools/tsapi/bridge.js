@@ -4,7 +4,7 @@
 const ts = require('typescript');
 const path = require('path');
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const TYPESCRIPT_VERSION = ts.version;
 
 function normalizePath(p) {
@@ -187,8 +187,8 @@ function serialize(sourceFile, checker, node, ctx) {
       child('expression', node.expression);
       break;
     case ts.SyntaxKind.AwaitExpression:
-      out.kind = 'Unsupported';
-      set('text', 'await');
+      out.kind = 'Await';
+      child('expression', node.expression);
       break;
     case ts.SyntaxKind.CallExpression:
       out.kind = 'Call';
@@ -240,7 +240,8 @@ function serialize(sourceFile, checker, node, ctx) {
       child('nameNode', node.name);
       children('parameters', node.parameters);
       child('body', node.body);
-      set('modifiers', modifiers());
+      out.modifiers = modifiers() || [];
+      if (node.asteriskToken) out.modifiers.push('AsteriskToken');
       if (node.type) set('typeText', node.type.getText(sourceFile));
       break;
     case ts.SyntaxKind.FunctionDeclaration:
@@ -248,7 +249,8 @@ function serialize(sourceFile, checker, node, ctx) {
       child('nameNode', node.name);
       children('parameters', node.parameters);
       child('body', node.body);
-      set('modifiers', modifiers());
+      out.modifiers = modifiers() || [];
+      if (node.asteriskToken) out.modifiers.push('AsteriskToken');
       if (node.type) set('typeText', node.type.getText(sourceFile));
       break;
     case ts.SyntaxKind.Parameter:

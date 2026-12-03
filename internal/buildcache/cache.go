@@ -77,7 +77,7 @@ func Key(inputs []source.Input, compilerOptions map[string]any, expectedTypeScri
 }
 
 func cacheVersionKey() string {
-	return "snapshot-v1"
+	return "snapshot-v2"
 }
 
 func stringify(v any) string {

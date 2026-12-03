@@ -76,7 +76,13 @@ func Lower(p *hir.Program) *mir.Program {
 	for k, v := range runtimeOps {
 		ops[k] = v
 	}
-	return &mir.Program{HIR: p, Entry: p.Entry, Names: names, RuntimeOps: ops}
+	return &mir.Program{
+		HIR:        p,
+		Entry:      p.Entry,
+		Names:      names,
+		RuntimeOps: ops,
+		AsyncEntry: hasTopLevelAwait(p),
+	}
 }
 
 func sanitize(s string) string {

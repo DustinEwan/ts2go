@@ -138,8 +138,12 @@ func (e *emitter) emitFunctionDeclaration(d *hir.Decl, nested bool) {
 		e.line("func %s(args ...tsgo.Value) tsgo.Value {", fn)
 		e.indent++
 		e.bindParams(d.Params)
-		e.emitBlock(d.Body)
-		e.line("return tsgo.Undefined")
+		if d.Async {
+			e.emitAsyncFunctionBody(d.Body)
+		} else {
+			e.emitBlock(d.Body)
+			e.line("return tsgo.Undefined")
+		}
 		e.indent--
 		e.line("}")
 		e.line("")
@@ -148,7 +152,23 @@ func (e *emitter) emitFunctionDeclaration(d *hir.Decl, nested bool) {
 	e.line("%s := tsgo.Func(func(this tsgo.Value, args ...tsgo.Value) tsgo.Value {", name)
 	e.indent++
 	e.bindParams(d.Params)
-	e.emitBlock(d.Body)
+	if d.Async {
+		e.emitAsyncFunctionBody(d.Body)
+	} else {
+		e.emitBlock(d.Body)
+		e.line("return tsgo.Undefined")
+	}
+	e.indent--
+	e.line("})")
+}
+
+// emitAsyncFunctionBody wraps an async body in a promise and emits its
+// statements in continuation-passing form.
+func (e *emitter) emitAsyncFunctionBody(body *hir.Block) {
+	g := newAsyncGen(e, false)
+	e.line("return tsgo.AsyncStart(func(%s, %s func(tsgo.Value)) tsgo.Value {", g.resolve, g.reject)
+	e.indent++
+	g.blockOf(body, g.complete)
 	e.line("return tsgo.Undefined")
 	e.indent--
 	e.line("})")
@@ -216,8 +236,12 @@ func (e *emitter) emitClassDeclaration(d *hir.Decl) {
 		e.line("func %s(this tsgo.Value, args ...tsgo.Value) tsgo.Value {", fn)
 		e.indent++
 		e.bindParams(m.Params)
-		e.emitBlock(m.Body)
-		e.line("return tsgo.Undefined")
+		if m.Async {
+			e.emitAsyncFunctionBody(m.Body)
+		} else {
+			e.emitBlock(m.Body)
+			e.line("return tsgo.Undefined")
+		}
 		e.indent--
 		e.line("}")
 		e.line("")
@@ -248,6 +272,10 @@ func (e *emitter) emitInitializers() {
 				e.indent--
 				e.line("})")
 			case hir.StmtVariable:
+				if e.p.AsyncEntry {
+					// Initializers run inside the async program entry instead.
+					continue
+				}
 				for _, d := range stmt.Decls {
 					value := "tsgo.Undefined"
 					if d.Init != nil {
@@ -288,6 +316,33 @@ func (e *emitter) emitInitializers() {
 func (e *emitter) emitMain() {
 	e.line("func main() {")
 	e.indent++
+	if e.p.AsyncEntry {
+		g := newAsyncGen(e, true)
+		e.line("if code := tsgo.AsyncMain(func(%s, %s func(tsgo.Value)) tsgo.Value {", g.resolve, g.reject)
+		e.indent++
+		var stmts []*hir.Stmt
+		for _, f := range e.p.HIR.Files {
+			for _, stmt := range f.Statements {
+				switch stmt.Kind {
+				case hir.StmtVariable, hir.StmtExpression, hir.StmtIf, hir.StmtWhile, hir.StmtDoWhile,
+					hir.StmtFor, hir.StmtSwitch, hir.StmtThrow, hir.StmtReturn, hir.StmtImport:
+					stmts = append(stmts, stmt)
+				}
+			}
+		}
+		g.block(stmts, g.complete)
+		e.line("return tsgo.Undefined")
+		e.indent--
+		e.line("}); code != 0 {")
+		e.indent++
+		e.line("os.Exit(code)")
+		e.indent--
+		e.line("}")
+		e.indent--
+		e.line("}")
+		e.line("")
+		return
+	}
 	e.line("if code := tsgo.Main(func() tsgo.Value {")
 	e.indent++
 	e.inEntry = true
@@ -721,8 +776,12 @@ func (e *emitter) functionExpression(n *hir.Expr) string {
 	old := e.out
 	e.out = body
 	e.bindParams(n.Params)
-	e.emitBlock(n.Body)
-	e.line("return tsgo.Undefined")
+	if n.Async {
+		e.emitAsyncFunctionBody(n.Body)
+	} else {
+		e.emitBlock(n.Body)
+		e.line("return tsgo.Undefined")
+	}
 	body = e.out
 	e.out = old
 	e.indent--
