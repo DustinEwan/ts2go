@@ -1,4 +1,4 @@
-.PHONY: help deps fmt vet build test demo check explain sourcemap conformance
+.PHONY: help deps fmt vet build test demo check explain sourcemap conformance bench bench-parity bench-report
 
 help:
 	@echo "deps   - install pinned TypeScript bridge dependency"
@@ -10,6 +10,9 @@ help:
 	@echo "explain - print updated TSG3002/TSG4001 diagnostics"
 	@echo "sourcemap - build an example with a JSON source map"
 	@echo "conformance - run the full test suite"
+	@echo "bench-parity - compare Node jiti runs with generated Go binaries"
+	@echo "bench - run cold and warm benchmarks once"
+	@echo "bench-report - run benchmarks 5 times and write bench/RESULTS.md"
 
 deps:
 	cd tools/tsapi && npm install --offline --no-audit --no-fund
@@ -42,3 +45,12 @@ sourcemap:
 
 conformance:
 	go test ./... -count=1
+
+bench-parity:
+	go test ./bench -run TestParity -count=1 -v
+
+bench:
+	go test ./bench -run TestParity -bench . -benchmem -count=1
+
+bench-report:
+	go test ./bench -run TestParity -bench . -benchmem -count=5
