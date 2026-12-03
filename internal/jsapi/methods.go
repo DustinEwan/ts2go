@@ -1,0 +1,135 @@
+// Package jsapi is the shared authority describing which JavaScript built-in
+// instance methods the compiler may emit and the runtime actually implements.
+// Validation and code generation both consult this catalog so unsupported
+// methods fail with TSG3002 instead of producing silently wrong Go.
+package jsapi
+
+import "strings"
+
+// Receiver identifies the intrinsic family that owns a method.
+type Receiver uint8
+
+const (
+	ReceiverUnknown Receiver = iota
+	ReceiverString
+	ReceiverArray
+	ReceiverObject
+	ReceiverFunction
+	ReceiverPromise
+)
+
+var methodReceivers = map[string][]Receiver{
+	// String.prototype
+	"charAt":            {ReceiverString},
+	"charCodeAt":        {ReceiverString},
+	"codePointAt":       {ReceiverString},
+	"at":                {ReceiverString, ReceiverArray},
+	"slice":             {ReceiverString, ReceiverArray},
+	"substring":         {ReceiverString},
+	"substr":            {ReceiverString},
+	"indexOf":           {ReceiverString, ReceiverArray},
+	"lastIndexOf":       {ReceiverString, ReceiverArray},
+	"includes":          {ReceiverString, ReceiverArray},
+	"startsWith":        {ReceiverString},
+	"endsWith":          {ReceiverString},
+	"split":             {ReceiverString},
+	"replace":           {ReceiverString},
+	"toLowerCase":       {ReceiverString},
+	"toLocaleLowerCase": {ReceiverString},
+	"toUpperCase":       {ReceiverString},
+	"toLocaleUpperCase": {ReceiverString},
+	"trim":              {ReceiverString},
+	"trimStart":         {ReceiverString},
+	"trimEnd":           {ReceiverString},
+	"repeat":            {ReceiverString},
+	"concat":            {ReceiverString, ReceiverArray},
+	"padStart":          {ReceiverString},
+	"padEnd":            {ReceiverString},
+	// Array.prototype
+	"push":          {ReceiverArray},
+	"pop":           {ReceiverArray},
+	"shift":         {ReceiverArray},
+	"unshift":       {ReceiverArray},
+	"join":          {ReceiverArray},
+	"reverse":       {ReceiverArray},
+	"forEach":       {ReceiverArray},
+	"map":           {ReceiverArray},
+	"filter":        {ReceiverArray},
+	"some":          {ReceiverArray},
+	"every":         {ReceiverArray},
+	"find":          {ReceiverArray},
+	"findIndex":     {ReceiverArray},
+	"findLast":      {ReceiverArray},
+	"findLastIndex": {ReceiverArray},
+	"reduce":        {ReceiverArray},
+	"reduceRight":   {ReceiverArray},
+	"sort":          {ReceiverArray},
+	"fill":          {ReceiverArray},
+	"copyWithin":    {ReceiverArray},
+	"splice":        {ReceiverArray},
+	"flat":          {ReceiverArray},
+	"flatMap":       {ReceiverArray},
+	// Object.prototype
+	"hasOwnProperty":       {ReceiverObject},
+	"propertyIsEnumerable": {ReceiverObject},
+	"toString":             {ReceiverObject, ReceiverArray, ReceiverFunction},
+	"valueOf":              {ReceiverObject, ReceiverArray},
+	// Function.prototype
+	"call":  {ReceiverFunction},
+	"apply": {ReceiverFunction},
+	"bind":  {ReceiverFunction},
+	// Promise.prototype
+	"then":    {ReceiverPromise},
+	"catch":   {ReceiverPromise},
+	"finally": {ReceiverPromise},
+}
+
+// Supported reports whether name has a conformant runtime implementation.
+func Supported(name string) bool {
+	_, ok := methodReceivers[name]
+	return ok
+}
+
+// Receivers returns the intrinsic families that implement name.
+func Receivers(name string) []Receiver {
+	return append([]Receiver(nil), methodReceivers[name]...)
+}
+
+// Classify infers an intrinsic family from a TypeScript type rendering.
+func Classify(typeText string) Receiver {
+	t := strings.ToLower(typeText)
+	switch {
+	case strings.Contains(t, "promise") || strings.Contains(t, "thenable"):
+		return ReceiverPromise
+	case strings.Contains(t, "string"):
+		return ReceiverString
+	case strings.Contains(t, "array<") || strings.Contains(t, "readonlyarray<") || strings.HasSuffix(t, "[]"):
+		return ReceiverArray
+	case strings.Contains(t, "=>") || strings.Contains(t, "function"):
+		return ReceiverFunction
+	case strings.Contains(t, "object") || strings.Contains(t, "record<"):
+		return ReceiverObject
+	default:
+		return ReceiverUnknown
+	}
+}
+
+// Allows reports whether name may be accessed on a value of the given type.
+// Unknown (user-defined or untyped) receivers may use any catalogued method;
+// unknown method names are always rejected.
+func Allows(typeText, name string) bool {
+	receivers, ok := methodReceivers[name]
+	if !ok {
+		return false
+	}
+	class := Classify(typeText)
+	if class == ReceiverUnknown {
+		return true
+	}
+	for _, r := range receivers {
+		if r == class || r == ReceiverObject {
+			return true
+		}
+	}
+	return false
+}

@@ -135,6 +135,9 @@ func stringMethod(units []uint16, name string) (Value, bool) {
 		return Native(func(args ...Value) Value {
 			i := intFromValue(Arg(args, 0))
 			if i < 0 || i >= len(units) {
+				if name == "codePointAt" {
+					return Undefined
+				}
 				return Number(math.NaN())
 			}
 			if name == "charCodeAt" {
@@ -147,14 +150,11 @@ func stringMethod(units []uint16, name string) (Value, bool) {
 		}), true
 	case "at":
 		return Native(func(args ...Value) Value {
-			i := intFromValue(Arg(args, 0))
-			if i < 0 {
-				i += len(units)
-			}
+			i := signedIndex(Arg(args, 0), len(units))
 			if i < 0 || i >= len(units) {
 				return Undefined
 			}
-			return StringFromUTF16(append([]uint16(nil), units[i:]...))
+			return StringFromUTF16([]uint16{units[i]})
 		}), true
 	case "slice":
 		return Native(func(args ...Value) Value {
@@ -168,7 +168,10 @@ func stringMethod(units []uint16, name string) (Value, bool) {
 	case "substring":
 		return Native(func(args ...Value) Value {
 			start := clampIndex(toIntegerOrInfinity(Arg(args, 0)), len(units))
-			end := clampIndex(toIntegerOrInfinity(Arg(args, 1)), len(units))
+			end := len(units)
+			if !Arg(args, 1).IsUndefined() {
+				end = clampIndex(toIntegerOrInfinity(Arg(args, 1)), len(units))
+			}
 			if start > end {
 				start, end = end, start
 			}
@@ -196,7 +199,7 @@ func stringMethod(units []uint16, name string) (Value, bool) {
 			if name == "indexOf" {
 				return Number(float64(indexOfUnits(units, needle, fromIndex(Arg(args, 1), len(units)))))
 			}
-			return Number(float64(lastIndexOfUnits(units, needle, lastFromIndex(Arg(args, 1), len(units)))))
+			return Number(float64(lastIndexOfUnits(units, needle, lastStringFromIndex(Arg(args, 1), len(units)))))
 		}), true
 	case "includes", "startsWith", "endsWith":
 		return Native(func(args ...Value) Value {
@@ -267,10 +270,12 @@ func stringMethod(units []uint16, name string) (Value, bool) {
 			if replacement.kind == KindFunction {
 				repl = CallValueOn(replacement, Undefined, StringFromUTF16(needle), Number(float64(i)), StringFromUTF16(units)).ToStringValue().UTF16()
 			} else {
-				match := stringValueString(needle)
-				before := stringValueString(sliceUnits(units, 0, i))
-				after := stringValueString(sliceUnits(units, i+len(needle), len(units)))
-				repl = utf16FromGo(expandReplacement(replacement.GoString(), match, before, after))
+				repl = expandReplacementUnits(
+					replacement.ToStringValue().UTF16(),
+					needle,
+					units[:i],
+					units[i+len(needle):],
+				)
 			}
 			out := make([]uint16, 0, i+len(repl)+len(units)-i-len(needle))
 			out = append(out, units[:i]...)
@@ -297,15 +302,18 @@ func stringMethod(units []uint16, name string) (Value, bool) {
 		}), true
 	case "repeat":
 		return Native(func(args ...Value) Value {
-			count := Arg(args, 0).ToInt32()
-			if count < 0 {
+			count := toIntegerOrInfinity(Arg(args, 0))
+			if count < 0 || math.IsInf(count, 1) {
 				Throw(RangeError("Invalid count value"))
 			}
 			if count == 0 || len(units) == 0 {
 				return String("")
 			}
+			if count >= float64(maxJSStringLength)/float64(len(units)) {
+				Throw(RangeError("Invalid string length"))
+			}
 			out := make([]uint16, 0, len(units)*int(count))
-			for i := int32(0); i < count; i++ {
+			for i := 0; i < int(count); i++ {
 				out = append(out, units...)
 			}
 			return StringFromUTF16(out)
@@ -318,14 +326,44 @@ func stringMethod(units []uint16, name string) (Value, bool) {
 			}
 			return StringFromUTF16(out)
 		}), true
+	case "padStart", "padEnd":
+		return Native(func(args ...Value) Value {
+			target := toLength(Arg(args, 0))
+			if target >= float64(maxJSStringLength) {
+				Throw(RangeError("Invalid string length"))
+			}
+			if target <= float64(len(units)) {
+				return StringFromUTF16(append([]uint16(nil), units...))
+			}
+			pad := Arg(args, 1)
+			if pad.IsUndefined() {
+				pad = String(" ")
+			} else {
+				pad = pad.ToStringValue()
+			}
+			padUnits := pad.UTF16()
+			if len(padUnits) == 0 {
+				return StringFromUTF16(append([]uint16(nil), units...))
+			}
+			fill := int(target) - len(units)
+			filler := make([]uint16, fill)
+			for i := range filler {
+				filler[i] = padUnits[i%len(padUnits)]
+			}
+			out := make([]uint16, 0, len(units)+fill)
+			if name == "padStart" {
+				out = append(out, filler...)
+				out = append(out, units...)
+			} else {
+				out = append(out, units...)
+				out = append(out, filler...)
+			}
+			return StringFromUTF16(out)
+		}), true
 	case "valueOf", "toString":
 		return Native(func(_ ...Value) Value { return StringFromUTF16(units) }), true
 	}
 	return Undefined, false
-}
-
-func stringValueString(units []uint16) string {
-	return utf16ToGo(units)
 }
 
 func arrayMethod(a *Array, name string) (Value, bool) {
@@ -380,16 +418,17 @@ func arrayMethod(a *Array, name string) (Value, bool) {
 			}
 			return self
 		}), true
-	case "forEach", "map", "filter", "some", "every", "find", "findIndex":
+	case "forEach", "map", "filter", "some", "every", "find", "findIndex", "findLast", "findLastIndex":
 		return Native(func(args ...Value) Value {
 			callback := Arg(args, 0)
 			if callback.kind != KindFunction {
 				Throw(TypeError(name + " callback is not a function"))
 			}
 			thisArg := Arg(args, 1)
+			n := a.length // JS methods snapshot the length before invoking callbacks.
 			switch name {
 			case "forEach":
-				for i := 0; i < a.length; i++ {
+				for i := 0; i < n; i++ {
 					if a.Has(i) {
 						CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)
 					}
@@ -397,8 +436,8 @@ func arrayMethod(a *Array, name string) (Value, bool) {
 				return Undefined
 			case "map":
 				out := newArray()
-				out.length = a.length
-				for i := 0; i < a.length; i++ {
+				out.length = n
+				for i := 0; i < n; i++ {
 					if a.Has(i) {
 						out.elems[i] = CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)
 					}
@@ -406,7 +445,7 @@ func arrayMethod(a *Array, name string) (Value, bool) {
 				return ArrayValue(out)
 			case "filter":
 				out := newArray()
-				for i := 0; i < a.length; i++ {
+				for i := 0; i < n; i++ {
 					if a.Has(i) {
 						v := a.Get(i)
 						if Truthy(CallValueOn(callback, thisArg, v, Number(float64(i)), self)) {
@@ -416,32 +455,47 @@ func arrayMethod(a *Array, name string) (Value, bool) {
 				}
 				return ArrayValue(out)
 			case "some":
-				for i := 0; i < a.length; i++ {
+				for i := 0; i < n; i++ {
 					if a.Has(i) && Truthy(CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)) {
 						return Bool(true)
 					}
 				}
 				return Bool(false)
 			case "every":
-				for i := 0; i < a.length; i++ {
+				for i := 0; i < n; i++ {
 					if a.Has(i) && !Truthy(CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)) {
 						return Bool(false)
 					}
 				}
 				return Bool(true)
+			// Unlike the other iterating methods, find/findIndex and their
+			// Last variants also visit holes (with undefined as the value).
 			case "find":
-				for i := 0; i < a.length; i++ {
-					if a.Has(i) {
-						v := a.Get(i)
-						if Truthy(CallValueOn(callback, thisArg, v, Number(float64(i)), self)) {
-							return v
-						}
+				for i := 0; i < n; i++ {
+					v := a.Get(i)
+					if Truthy(CallValueOn(callback, thisArg, v, Number(float64(i)), self)) {
+						return v
+					}
+				}
+				return Undefined
+			case "findIndex":
+				for i := 0; i < n; i++ {
+					if Truthy(CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)) {
+						return Number(float64(i))
+					}
+				}
+				return Number(-1)
+			case "findLast":
+				for i := n - 1; i >= 0; i-- {
+					v := a.Get(i)
+					if Truthy(CallValueOn(callback, thisArg, v, Number(float64(i)), self)) {
+						return v
 					}
 				}
 				return Undefined
 			default:
-				for i := 0; i < a.length; i++ {
-					if a.Has(i) && Truthy(CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)) {
+				for i := n - 1; i >= 0; i-- {
+					if Truthy(CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)) {
 						return Number(float64(i))
 					}
 				}
@@ -453,26 +507,119 @@ func arrayMethod(a *Array, name string) (Value, bool) {
 	case "sort":
 		return Native(func(args ...Value) Value {
 			compare := Arg(args, 0)
-			indices := make([]int, 0, len(a.elems))
-			for i := range a.elems {
-				indices = append(indices, i)
+			if !compare.IsUndefined() && compare.kind != KindFunction {
+				Throw(TypeError("sort comparator is not a function"))
 			}
-			sort.SliceStable(indices, func(i, j int) bool {
-				x, y := a.Get(indices[i]), a.Get(indices[j])
+			n := a.length
+			// Missing and undefined elements are not passed to the comparator and
+			// are moved to the end in their original relative order.
+			items := make([]Value, 0, n)
+			for i := 0; i < n; i++ {
+				if a.Has(i) {
+					if v := a.Get(i); !v.IsUndefined() {
+						items = append(items, v)
+					}
+				}
+			}
+			sort.SliceStable(items, func(i, j int) bool {
+				x, y := items[i], items[j]
 				if compare.kind == KindFunction {
-					return CallValueOn(compare, Undefined, x, y).ToNumber() < 0
+					c := CallValueOn(compare, Undefined, x, y).ToNumber()
+					return !math.IsNaN(c) && c < 0
 				}
 				return compareUnits(x.ToStringValue().UTF16(), y.ToStringValue().UTF16()) < 0
 			})
-			values := make([]Value, len(indices))
-			for i, idx := range indices {
-				values[i] = a.Get(idx)
+			i := 0
+			for ; i < len(items); i++ {
+				a.Set(i, items[i])
 			}
-			a.elems = make(map[int]Value, len(values))
-			for i, v := range values {
-				a.elems[i] = v
+			for ; i < n; i++ {
+				a.Set(i, Undefined)
 			}
 			return self
+		}), true
+	case "at":
+		return Native(func(args ...Value) Value {
+			i := signedIndex(Arg(args, 0), a.length)
+			if i < 0 || i >= a.length {
+				return Undefined
+			}
+			return a.Get(i)
+		}), true
+	case "fill":
+		return Native(func(args ...Value) Value {
+			n := a.length
+			start := relativeIndex(Arg(args, 1), n)
+			end := n
+			if !Arg(args, 2).IsUndefined() {
+				end = relativeIndex(Arg(args, 2), n)
+			}
+			value := Arg(args, 0)
+			for i := start; i < end && i < n; i++ {
+				a.Set(i, value)
+			}
+			return self
+		}), true
+	case "copyWithin":
+		return Native(func(args ...Value) Value {
+			n := a.length
+			target := relativeIndex(Arg(args, 0), n)
+			start := relativeIndex(Arg(args, 1), n)
+			end := n
+			if !Arg(args, 2).IsUndefined() {
+				end = relativeIndex(Arg(args, 2), n)
+			}
+			if end < start {
+				end = start
+			}
+			count := minInt(end-start, n-start)
+			count = minInt(count, n-target)
+			type cell struct {
+				value   Value
+				present bool
+			}
+			source := make([]cell, count)
+			for i := 0; i < count; i++ {
+				source[i] = cell{a.Get(start + i), a.Has(start + i)}
+			}
+			for i, c := range source {
+				if c.present {
+					a.Set(target+i, c.value)
+				} else {
+					a.Set(target+i, Undefined)
+				}
+			}
+			return self
+		}), true
+	case "splice":
+		return Native(func(args ...Value) Value { return arraySplice(a, args) }), true
+	case "flat":
+		return Native(func(args ...Value) Value {
+			depth := toIntegerOrInfinity(Arg(args, 0))
+			if Arg(args, 0).IsUndefined() {
+				depth = 1
+			}
+			if depth < 0 {
+				depth = 0
+			}
+			return arrayFlat(a, depth)
+		}), true
+	case "flatMap":
+		return Native(func(args ...Value) Value {
+			callback := Arg(args, 0)
+			if callback.kind != KindFunction {
+				Throw(TypeError("flatMap callback is not a function"))
+			}
+			thisArg := Arg(args, 1)
+			n := a.length
+			mapped := newArray()
+			mapped.length = n
+			for i := 0; i < n; i++ {
+				if a.Has(i) {
+					mapped.elems[i] = CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)
+				}
+			}
+			return arrayFlat(mapped, 1)
 		}), true
 	case "valueOf":
 		return Native(func(_ ...Value) Value { return self }), true
@@ -503,19 +650,138 @@ func arrayUnshift(a *Array, values ...Value) int {
 	}
 	n := len(values)
 	if n > 0 {
-		for i := a.length - 1; i >= 0; i-- {
+		oldLength := a.length
+		for i := oldLength - 1; i >= 0; i-- {
 			if a.Has(i) {
 				a.elems[i+n] = a.elems[i]
 			} else {
 				delete(a.elems, i+n)
 			}
 		}
+		a.length = oldLength + n
 		for i, v := range values {
 			a.Set(i, v)
 		}
-		a.length += n
 	}
 	return a.length
+}
+
+// maxJSStringLength is V8's maximum string length; exceeding it raises the
+// same RangeError class as Node for repeat/pad arguments.
+const maxJSStringLength = 1<<29 - 24
+
+func signedIndex(v Value, length int) int {
+	n := toIntegerOrInfinity(v)
+	if n < 0 {
+		n += float64(length)
+	}
+	if math.IsNaN(n) || n < 0 || n >= float64(length) {
+		return -1
+	}
+	return int(n)
+}
+
+func toLength(v Value) float64 {
+	n := toIntegerOrInfinity(v)
+	if n <= 0 {
+		return 0
+	}
+	if n > float64(maxJSStringLength) {
+		return float64(maxJSStringLength)
+	}
+	return n
+}
+
+func lastStringFromIndex(v Value, length int) int {
+	if v.IsUndefined() {
+		return length
+	}
+	n := toIntegerOrInfinity(v)
+	if n < 0 {
+		n += float64(length)
+	}
+	if n > float64(length) {
+		return length
+	}
+	if n < 0 {
+		return -1
+	}
+	return int(n)
+}
+
+func arraySplice(a *Array, args []Value) Value {
+	n := a.length
+	start := relativeIndex(Arg(args, 0), n)
+	deleteCount := n - start
+	if len(args) > 1 {
+		count := toIntegerOrInfinity(Arg(args, 1))
+		if count < 0 {
+			count = 0
+		}
+		if count > float64(n-start) {
+			count = float64(n - start)
+		}
+		deleteCount = int(count)
+	}
+	itemCount := len(args) - 2
+	if itemCount < 0 {
+		itemCount = 0
+	}
+
+	removed := newArray()
+	removed.length = deleteCount
+	for i := 0; i < deleteCount; i++ {
+		if a.Has(start + i) {
+			removed.elems[i] = a.Get(start + i)
+		}
+	}
+
+	// Shift the tail left or right, copying hole state along with values.
+	// Right shifts walk backwards so they never overwrite a source slot.
+	if itemCount < deleteCount {
+		for i := start + deleteCount; i < n; i++ {
+			j := i - deleteCount + itemCount
+			if a.Has(i) {
+				a.Set(j, a.Get(i))
+			} else {
+				a.Set(j, Undefined)
+			}
+		}
+	} else if itemCount > deleteCount {
+		for i := n - 1; i >= start+deleteCount; i-- {
+			j := i - deleteCount + itemCount
+			if a.Has(i) {
+				a.Set(j, a.Get(i))
+			} else {
+				a.Set(j, Undefined)
+			}
+		}
+	}
+	for i := 0; i < itemCount; i++ {
+		a.Set(start+i, Arg(args, 2+i))
+	}
+	a.SetLength(n - deleteCount + itemCount)
+	return ArrayValue(removed)
+}
+
+func arrayFlat(a *Array, depth float64) Value {
+	out := newArray()
+	flatInto(out, a, depth)
+	return ArrayValue(out)
+}
+
+func flatInto(out, src *Array, depth float64) {
+	for i := 0; i < src.length; i++ {
+		if !src.Has(i) {
+			continue
+		}
+		v := src.Get(i)
+		if depth > 0 && v.kind == KindArray {
+			flatInto(out, v.array, depth-1)
+			continue
+		}
+		out.Set(out.length, v)
+	}
 }
 
 func arrayJoin(a *Array, sep string) string {
@@ -575,30 +841,32 @@ func arrayConcat(a *Array, args []Value) Value {
 	return ArrayValue(out)
 }
 
-func expandReplacement(text, match, before, after string) string {
-	var b strings.Builder
-	for i := 0; i < len(text); i++ {
-		if text[i] != '$' || i+1 >= len(text) {
-			b.WriteByte(text[i])
+// expandReplacementUnits applies the string-replacement patterns that do not
+// depend on regular-expression captures. It works on UTF-16 units so unpaired
+// surrogates survive the expansion unchanged.
+func expandReplacementUnits(repl, match, before, after []uint16) []uint16 {
+	out := make([]uint16, 0, len(repl))
+	for i := 0; i < len(repl); i++ {
+		if repl[i] != '$' || i+1 >= len(repl) {
+			out = append(out, repl[i])
 			continue
 		}
-		switch text[i+1] {
+		switch repl[i+1] {
 		case '$':
-			b.WriteByte('$')
+			out = append(out, '$')
 		case '&':
-			b.WriteString(match)
+			out = append(out, match...)
 		case '`':
-			b.WriteString(before)
+			out = append(out, before...)
 		case '\'':
-			b.WriteString(after)
+			out = append(out, after...)
 		default:
-			b.WriteByte('$')
-			i--
+			out = append(out, '$')
 			continue
 		}
 		i++
 	}
-	return b.String()
+	return out
 }
 
 func sameValueZero(a, b Value) bool {
@@ -610,7 +878,8 @@ func sameValueZero(a, b Value) bool {
 
 func arrayIncludes(a *Array, needle Value, from int) bool {
 	for i := from; i < a.length; i++ {
-		if a.Has(i) && sameValueZero(a.Get(i), needle) {
+		// includes uses SameValueZero on Get, so holes count as undefined.
+		if sameValueZero(a.Get(i), needle) {
 			return true
 		}
 	}
@@ -642,11 +911,12 @@ func arrayReduce(a *Array, right bool, args []Value, self Value) Value {
 	}
 	hasInitial := len(args) > 1
 	acc := Arg(args, 1)
+	n := a.length // JS methods snapshot the length before invoking callbacks.
 	start := 0
-	end := a.length
+	end := n
 	step := 1
 	if right {
-		start, end, step = a.length-1, -1, -1
+		start, end, step = n-1, -1, -1
 	}
 	first := -1
 	if !hasInitial {
@@ -764,17 +1034,21 @@ func indexOfUnits(haystack, needle []uint16, from int) int {
 }
 
 func lastIndexOfUnits(haystack, needle []uint16, from int) int {
+	// The empty needle also matches at index length, unlike array lastIndexOf.
+	if len(needle) == 0 {
+		if from < 0 {
+			return 0
+		}
+		if from > len(haystack) {
+			return len(haystack)
+		}
+		return from
+	}
 	if from >= len(haystack) {
 		from = len(haystack) - 1
 	}
 	if from < 0 {
-		if len(needle) == 0 {
-			return 0
-		}
 		return -1
-	}
-	if len(needle) == 0 {
-		return from
 	}
 	for i := from; i >= 0; i-- {
 		if i+len(needle) <= len(haystack) && sameUnits(haystack[i:i+len(needle)], needle) {

@@ -1,4 +1,4 @@
-.PHONY: help deps fmt vet build test demo check
+.PHONY: help deps fmt vet build test demo check explain sourcemap conformance
 
 help:
 	@echo "deps   - install pinned TypeScript bridge dependency"
@@ -7,6 +7,9 @@ help:
 	@echo "build  - build all Go packages"
 	@echo "test   - run all tests"
 	@echo "demo   - build and run the utilities example"
+	@echo "explain - print updated TSG3002/TSG4001 diagnostics"
+	@echo "sourcemap - build an example with a JSON source map"
+	@echo "conformance - run the full test suite"
 
 deps:
 	cd tools/tsapi && npm install --offline --no-audit --no-fund
@@ -29,3 +32,13 @@ demo:
 
 check:
 	go run ./cmd/ts2go check ./examples/utilities
+
+explain:
+	@go run ./cmd/ts2go explain TSG3002
+	@go run ./cmd/ts2go explain TSG4001
+
+sourcemap:
+	go run ./cmd/ts2go build ./examples/try_catch -o ./build/try_catch -m example.com/ts2go/trycatch --sourcemap
+
+conformance:
+	go test ./... -count=1

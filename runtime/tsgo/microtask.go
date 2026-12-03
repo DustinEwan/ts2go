@@ -17,7 +17,9 @@ func QueueMicrotask(fn func() Value) Value {
 }
 
 // RunMicrotasks drains the queue in FIFO order, including tasks queued by
-// other tasks, and returns the result of the last task (or undefined).
+// other tasks, and returns the result of the last task (or undefined). A
+// JavaScript throw from one task is reported without abandoning the rest of
+// the queue, so unhandled rejections are only reported after the full drain.
 func RunMicrotasks() Value {
 	if microtasksRunning {
 		// A nested drain is a no-op; the outer drain continues after the
@@ -25,19 +27,28 @@ func RunMicrotasks() Value {
 		return Undefined
 	}
 	microtasksRunning = true
-	defer func() {
-		microtasksRunning = false
-		// Rejections are reported only after every queued reaction had a
-		// chance to attach a handler.
-		reportUnhandledRejections()
-	}()
+	defer func() { microtasksRunning = false }()
 
 	last := Undefined
 	for len(microtaskQueue) > 0 {
 		task := microtaskQueue[0]
 		microtaskQueue = microtaskQueue[1:]
-		last = task()
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if v, ok := RecoverThrown(r); ok {
+						PrintError(v)
+						return
+					}
+					panic(r)
+				}
+			}()
+			last = task()
+		}()
 	}
+	// Reactions attached by any task in this drain have now had their chance
+	// to mark a rejection handled. Report only once the queue is empty.
+	reportUnhandledRejections()
 	return last
 }
 

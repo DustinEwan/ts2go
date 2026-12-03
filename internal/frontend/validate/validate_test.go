@@ -171,8 +171,7 @@ func TestUnsupportedFeaturesFailClosed(t *testing.T) {
 	}{
 		{"async generator", "async function* f(): AsyncGenerator<number> {}", "TSG4001"},
 		{"await in sync function", "function f() { return await Promise.resolve(1); }", "TSG4001"},
-		{"PromiseLike operand", "declare function h(): PromiseLike<number>; async function f() { await h(); }", "TSG3002"},
-		{"for await", "async function f(xs: any) { for await (const x of xs) {} }", "TSG4001"},
+		{"unknown method", "const s = \"x\"; s.myCustomMethod();", "TSG3002"},
 		{"await in parameter default", "async function f(x: number = await Promise.resolve(1)) {}", "TSG4001"},
 		{"await in class field", "class C { v = await Promise.resolve(1); } export {};", "TSG4001"},
 		{"eval", "const x = eval(\"1\");", "TSG3001"},
@@ -188,5 +187,79 @@ func TestUnsupportedFeaturesFailClosed(t *testing.T) {
 				t.Fatalf("want %s, got %s: %s", tt.code, codes(r), r.Diagnostics.Render(nil))
 			}
 		})
+	}
+}
+
+func TestStructuralThenableAndForAwaitAccepted(t *testing.T) {
+	src := `
+type Result = PromiseLike<number>;
+const p: Result = Promise.resolve(1);
+async function f() {
+  await p;
+  for await (const x of [Promise.resolve(1)]) { if (x > 0) { } }
+}
+`
+	r := validate.Validate(snapshot(t, src), "main.ts")
+	if got := codes(r); got != "" {
+		t.Fatalf("unexpected diagnostics: %s: %s", got, r.Diagnostics.Render(nil))
+	}
+}
+
+func TestStructuralThenableClassification(t *testing.T) {
+	snap := snapshot(t, `
+const p: PromiseLike<number> = Promise.resolve(1);
+const n: number = 1;
+`)
+	found := map[string]bool{}
+	var thenable map[string]bool
+	var walk func(*frontendast.Node)
+	walk = func(n *frontendast.Node) {
+		if n == nil {
+			return
+		}
+		name := n.Name
+		if name == "" {
+			name = n.Text
+		}
+		if name == "" && n.NameNode != nil {
+			name = n.NameNode.Name
+			if name == "" {
+				name = n.NameNode.Text
+			}
+		}
+		if name == "p" || name == "n" {
+			found[name] = true
+			if n.Thenable {
+				if thenable == nil {
+					thenable = map[string]bool{}
+				}
+				thenable[name] = true
+			}
+		}
+		for _, child := range []*frontendast.Node{
+			n.DeclarationList, n.NameNode, n.Initializer, n.Expression, n.Body, n.Left, n.Right,
+			n.Operand, n.Callee, n.Object, n.ComputedExpr, n.Condition, n.Then, n.Else,
+			n.Incrementor, n.WhenTrue, n.WhenFalse, n.Head, n.Literal, n.Block,
+			n.Catch, n.Finally, n.Variable, n.DefaultName,
+		} {
+			walk(child)
+		}
+		for _, list := range [][]*frontendast.Node{
+			n.Statements, n.Parameters, n.Arguments, n.Elements, n.Properties,
+			n.Declarations, n.Named, n.Members, n.Heritage, n.Clauses, n.Spans,
+		} {
+			for _, child := range list {
+				walk(child)
+			}
+		}
+	}
+	for _, file := range snap.Files {
+		walk(file.AST)
+	}
+	if !found["p"] || !found["n"] {
+		t.Fatalf("missing declarations: %v", found)
+	}
+	if !thenable["p"] || thenable["n"] {
+		t.Fatalf("thenable classification: %v", thenable)
 	}
 }

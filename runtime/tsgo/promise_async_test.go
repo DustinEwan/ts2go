@@ -78,30 +78,42 @@ func TestAsyncThrowsAndAwaitRejectionsBecomePromiseRejections(t *testing.T) {
 	}
 }
 
-func TestAsyncRejectsThenables(t *testing.T) {
+func TestAsyncAssimilatesThenables(t *testing.T) {
 	tsgo.ResetMicrotasks()
+	var thenCalls int
 	obj := tsgo.NewObject()
 	tsgo.Set(obj, tsgo.String("then"), tsgo.Func(func(this tsgo.Value, args ...tsgo.Value) tsgo.Value {
-		t.Fatal("thenable was called")
+		thenCalls++
+		tsgo.Call(tsgo.Arg(args, 0), tsgo.Number(7))
 		return tsgo.Undefined
 	}))
+	var resumed bool
+	var got float64
+	var resolveBody func(tsgo.Value)
 	promise := tsgo.AsyncStart(func(resolve func(tsgo.Value), reject func(tsgo.Value)) tsgo.Value {
+		resolveBody = resolve
 		tsgo.Await(obj, func(v tsgo.Value) tsgo.Value {
-			t.Fatal("thenable resumed the async body")
+			resumed = true
+			got = v.ToNumber()
+			resolveBody(v)
 			return tsgo.Undefined
 		}, reject)
 		return tsgo.Undefined
 	})
-	var reason string
-	handled := false
-	tsgo.PromiseThen(promise, tsgo.Undefined, tsgo.Func(func(this tsgo.Value, args ...tsgo.Value) tsgo.Value {
-		reason = tsgo.Get(tsgo.Arg(args, 0), tsgo.String("message")).ToStringValue().GoString()
-		handled = true
+	var fulfilled bool
+	var result float64
+	tsgo.PromiseThen(promise, tsgo.Func(func(this tsgo.Value, args ...tsgo.Value) tsgo.Value {
+		fulfilled, result = true, tsgo.Arg(args, 0).ToNumber()
 		return tsgo.Undefined
-	}))
-	tsgo.RunMicrotasks()
-	if !handled || !strings.Contains(reason, "thenables are unsupported") {
-		t.Fatalf("want stable thenable TypeError, got handled=%v reason=%q", handled, reason)
+	}), tsgo.Undefined)
+	for i := 0; i < 20 && !fulfilled; i++ {
+		tsgo.RunMicrotasks()
+	}
+	if thenCalls != 1 {
+		t.Fatalf("then called %d times, want 1", thenCalls)
+	}
+	if !resumed || got != 7 || !fulfilled || result != 7 {
+		t.Fatalf("resumed=%v got=%v fulfilled=%v result=%v", resumed, got, fulfilled, result)
 	}
 }
 

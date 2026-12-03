@@ -50,6 +50,71 @@ func TryCatch(body func(), catch func(Value)) {
 	body()
 }
 
+// CompletionKind describes how a statement block completed.
+type CompletionKind uint8
+
+const (
+	CompletionNormal CompletionKind = iota
+	CompletionThrow
+	CompletionReturn
+	CompletionBreak
+	CompletionContinue
+)
+
+// Completion carries a non-local control transfer out of a lowered block.
+// Generated code uses it to propagate return/break/continue across a
+// JavaScript try/catch/finally without losing them inside a Go closure.
+type Completion struct {
+	Kind  CompletionKind
+	Value Value
+	Label int
+}
+
+// RunTry implements structured exception handling for generated blocks.
+// Thrown JavaScript values from body are converted to a CompletionThrow and
+// offered to catch. Finally runs for every completion and can override it.
+func RunTry(body func() Completion, catch func(Value) Completion, finally func(Completion) Completion) Completion {
+	result := recoverCompletion(body)
+	if result.Kind == CompletionThrow && catch != nil {
+		reason := result.Value
+		result = recoverCompletion(func() Completion { return catch(reason) })
+	}
+	if finally != nil {
+		prior := result
+		result = recoverCompletion(func() Completion { return finally(prior) })
+	}
+	return result
+}
+
+func recoverCompletion(fn func() Completion) (result Completion) {
+	defer func() {
+		if r := recover(); r != nil {
+			v, ok := RecoverThrown(r)
+			if !ok {
+				panic(r)
+			}
+			result = Completion{Kind: CompletionThrow, Value: v}
+		}
+	}()
+	return fn()
+}
+
+// TrapValue converts a thrown JavaScript value from a synchronous runtime
+// call into an explicit continuation. Async lowered steps use it because the
+// original Go stack is gone by the time a promise continuation runs.
+func TrapValue(fn func() Value, onThrow func(Value) Value) (result Value) {
+	defer func() {
+		if r := recover(); r != nil {
+			v, ok := RecoverThrown(r)
+			if !ok {
+				panic(r)
+			}
+			result = onThrow(v)
+		}
+	}()
+	return fn()
+}
+
 // Main is the program boundary. It runs fn, reports any thrown JavaScript
 // value through PrintError, returns 1 when a JS exception escaped, and leaves
 // process termination to the generated Go main.

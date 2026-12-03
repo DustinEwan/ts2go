@@ -36,10 +36,14 @@ func stmtHasAwait(s *hir.Stmt) bool {
 			return true
 		}
 	}
-	if exprHasAwait(s.Expr) || exprHasAwait(s.Condition) || exprHasAwait(s.Update) || stmtHasAwait(s.Init) {
+	if exprHasAwait(s.Expr) || exprHasAwait(s.Condition) || exprHasAwait(s.Update) ||
+		exprHasAwait(s.Right) || stmtHasAwait(s.Init) || stmtHasAwait(s.ForOfInit) {
 		return true
 	}
-	if blockHasAwait(s.Body) || blockHasAwait(s.Else) {
+	if blockHasAwait(s.Body) || blockHasAwait(s.Else) || blockHasAwait(s.Try) || blockHasAwait(s.Finally) {
+		return true
+	}
+	if s.Catch != nil && blockHasAwait(s.Catch.Body) {
 		return true
 	}
 	for _, c := range s.Clauses {

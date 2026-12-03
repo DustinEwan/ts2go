@@ -399,6 +399,28 @@ func (b *Builder) statement(n *ast.Node) *Stmt {
 		s.Condition = b.expr(n.Condition)
 		s.Update = b.expr(n.Incrementor)
 		s.Body = b.block(n.Body)
+	case "ForOf":
+		s.Kind = StmtForOf
+		s.Await = n.Await
+		s.ForOfInit = b.statement(n.Left)
+		if n.Left != nil && n.Left.Kind == "VariableDeclarationList" {
+			s.ForOfInit = b.statement(&ast.Node{Kind: "VariableStatement", DeclarationList: n.Left, File: n.File, Line: n.Line, Column: n.Column, Pos: n.Pos, End: n.End})
+		}
+		s.Right = b.expr(n.Right)
+		s.Body = b.block(n.Body)
+	case "Try":
+		s.Kind = StmtTry
+		s.Try = b.block(n.Block)
+		s.Finally = b.block(n.Finally)
+		if n.Catch != nil {
+			varName := declarationName(n.Catch.Variable)
+			s.Catch = &CatchClause{
+				Binding: nodeName(varName),
+				Symbol:  symbolOf(varName),
+				Body:    b.block(n.Catch.Body),
+				Span:    n.Catch.Span(),
+			}
+		}
 	case "Switch":
 		s.Kind = StmtSwitch
 		s.Expr = b.expr(n.Expression)

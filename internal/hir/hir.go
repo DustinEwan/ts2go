@@ -174,7 +174,9 @@ const (
 	StmtWhile      StmtKind = "while"
 	StmtDoWhile    StmtKind = "do-while"
 	StmtFor        StmtKind = "for"
+	StmtForOf      StmtKind = "for-of"
 	StmtSwitch     StmtKind = "switch"
+	StmtTry        StmtKind = "try"
 	StmtBreak      StmtKind = "break"
 	StmtContinue   StmtKind = "continue"
 	StmtEmpty      StmtKind = "empty"
@@ -192,6 +194,24 @@ type Stmt struct {
 	Body      *Block
 	Else      *Block
 	Clauses   []*CaseClause
+
+	// Try statements.
+	Try     *Block
+	Catch   *CatchClause
+	Finally *Block
+
+	// For-of statements. Init holds the loop variable declaration or
+	// expression; Right is the iterable and Await marks `for await`.
+	Right     *Expr
+	Await     bool
+	ForOfInit *Stmt
+}
+
+type CatchClause struct {
+	Binding string
+	Symbol  string
+	Body    *Block
+	Span    source.Span
 }
 
 type CaseClause struct {

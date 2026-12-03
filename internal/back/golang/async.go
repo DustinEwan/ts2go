@@ -58,27 +58,48 @@ type loopContext struct {
 	continueK func()
 }
 
+type asyncFinally struct {
+	fn    string
+	outer *asyncFinally
+}
+
 type asyncGen struct {
-	e           *emitter
-	names       *nameAllocator
-	resolve     string
-	reject      string
-	topLevel    bool
-	loop        *loopContext
-	breakK      func()
-	predeclared map[string]bool
+	e               *emitter
+	names           *nameAllocator
+	resolve         string
+	reject          string
+	throwK          string
+	throwNeedsFinal bool
+	final           *asyncFinally
+	topLevel        bool
+	loop            *loopContext
+	breakK          func()
+	predeclared     map[string]bool
 }
 
 func newAsyncGen(e *emitter, topLevel bool) *asyncGen {
 	names := newNameAllocator(e.p)
+	resolve := names.name("resolve")
+	reject := names.name("reject")
 	return &asyncGen{
 		e:           e,
 		names:       names,
-		resolve:     names.name("resolve"),
-		reject:      names.name("reject"),
+		resolve:     resolve,
+		reject:      reject,
+		throwK:      reject,
 		topLevel:    topLevel,
 		predeclared: map[string]bool{},
 	}
+}
+
+// declareThrow introduces a uniform func(Value) Value rejection continuation.
+// Runtime helpers accept both shapes, but generated try/finally handlers and
+// TrapValue callbacks need the value-returning form.
+func (a *asyncGen) declareThrow() {
+	name := a.names.name("throw")
+	reason := a.names.name("reason")
+	a.e.line("%s := func(%s tsgo.Value) tsgo.Value { %s(%s); return tsgo.Undefined }", name, reason, a.reject, reason)
+	a.throwK = name
 }
 
 func (a *asyncGen) complete() {
@@ -104,6 +125,9 @@ func (a *asyncGen) block(stmts []*hir.Stmt, k func()) {
 // path so they resolve/reject the async promise correctly.
 func canUseSyncStatement(s *hir.Stmt) bool {
 	if s == nil || stmtHasAwait(s) {
+		return false
+	}
+	if s.Kind == hir.StmtTry || s.Kind == hir.StmtForOf {
 		return false
 	}
 	switch s.Kind {
@@ -169,6 +193,10 @@ func (a *asyncGen) stmt(s *hir.Stmt, k func()) {
 		a.ifStmt(s, k)
 	case hir.StmtWhile, hir.StmtDoWhile, hir.StmtFor:
 		a.loopStmt(s, k)
+	case hir.StmtForOf:
+		a.forOfStmt(s, k)
+	case hir.StmtTry:
+		a.tryStmt(s, k)
 	case hir.StmtSwitch:
 		a.switchStmt(s, k)
 	case hir.StmtBreak:
@@ -198,13 +226,58 @@ func (a *asyncGen) stmt(s *hir.Stmt, k func()) {
 }
 
 func (a *asyncGen) resolveValue(value string) {
+	if a.final != nil {
+		a.runFinally(func() {
+			a.e.line("%s(%s)", a.resolve, value)
+			a.e.line("return tsgo.Undefined")
+		})
+		return
+	}
 	a.e.line("%s(%s)", a.resolve, value)
 	a.e.line("return tsgo.Undefined")
 }
 
 func (a *asyncGen) rejectValue(value string) {
-	a.e.line("%s(%s)", a.reject, value)
+	if a.final != nil && a.throwNeedsFinal {
+		a.runFinally(func() {
+			a.e.line("%s(%s)", a.throwK, value)
+			a.e.line("return tsgo.Undefined")
+		})
+		return
+	}
+	a.e.line("%s(%s)", a.throwK, value)
 	a.e.line("return tsgo.Undefined")
+}
+
+// runFinally defers a completion closure through the innermost finally block.
+func (a *asyncGen) runFinally(k func()) {
+	final := a.final
+	if final == nil {
+		k()
+		return
+	}
+	a.e.line("return %s(func() tsgo.Value {", final.fn)
+	a.e.indent++
+	oldFinal := a.final
+	a.final = final.outer
+	k()
+	a.final = oldFinal
+	a.e.indent--
+	a.e.line("})")
+}
+
+func (a *asyncGen) withThrow(name string, needsFinal bool, fn func()) {
+	old, oldNeeds := a.throwK, a.throwNeedsFinal
+	a.throwK, a.throwNeedsFinal = name, needsFinal
+	fn()
+	a.throwK, a.throwNeedsFinal = old, oldNeeds
+}
+
+func (a *asyncGen) withFinally(fnName string, outer *asyncFinally, fn func()) {
+	old := a.final
+	a.final = &asyncFinally{fn: fnName, outer: outer}
+	fn()
+	a.final = old
 }
 
 func (a *asyncGen) declarations(decls []*hir.Decl, k func()) {
@@ -269,6 +342,143 @@ func (a *asyncGen) condition(condition *hir.Expr, fail func(), body func()) {
 		a.e.line("}")
 		body()
 	})
+}
+
+func (a *asyncGen) tryStmt(s *hir.Stmt, k func()) {
+	outerThrow, outerFinal := a.throwK, a.final
+
+	var finallyFn string
+	if s.Finally != nil {
+		finallyFn = a.names.name("finally")
+		a.e.line("var %s func(func() tsgo.Value) tsgo.Value", finallyFn)
+		a.e.line("%s = func(done func() tsgo.Value) tsgo.Value {", finallyFn)
+		a.e.indent++
+		a.withThrow(outerThrow, false, func() {
+			a.blockOf(s.Finally, func() {
+				a.e.line("return done()")
+			})
+		})
+		a.e.indent--
+		a.e.line("}")
+	}
+
+	var catchFn string
+	if s.Catch != nil {
+		catchFn = a.names.name("catch")
+		reason := a.names.name("reason")
+		a.e.line("var %s func(tsgo.Value) tsgo.Value", catchFn)
+		a.e.line("%s = func(%s tsgo.Value) tsgo.Value {", catchFn, reason)
+		a.e.indent++
+		a.withThrow(outerThrow, true, func() {
+			a.withFinally(finallyFn, outerFinal, func() {
+				if s.Catch.Binding != "" {
+					name := a.e.valueName(s.Catch.Symbol, s.Catch.Binding)
+					a.assign(name, reason)
+				} else {
+					a.e.line("_ = %s", reason)
+				}
+				a.blockOf(s.Catch.Body, func() { a.runFinally(k) })
+			})
+		})
+		a.e.indent--
+		a.e.line("}")
+	}
+
+	bodyThrow := outerThrow
+	if catchFn != "" {
+		bodyThrow = catchFn
+	}
+	a.withThrow(bodyThrow, false, func() {
+		a.withFinally(finallyFn, outerFinal, func() {
+			a.blockOf(s.Try, func() { a.runFinally(k) })
+		})
+	})
+}
+
+func (a *asyncGen) forOfStmt(s *hir.Stmt, k func()) {
+	loop := a.names.name("forof")
+	iterator := a.names.name("iterator")
+	cleanup := a.names.name("iteratorCleanup")
+	a.e.line("var %s, %s func() tsgo.Value", loop, cleanup)
+	a.e.line("var %s tsgo.Value", iterator)
+
+	if s.ForOfInit != nil && s.ForOfInit.Kind == hir.StmtVariable {
+		for _, d := range s.ForOfInit.Decls {
+			name := a.e.valueName(d.Symbol, d.Name)
+			a.e.line("var %s tsgo.Value", name)
+			a.predeclared[name] = true
+		}
+	}
+
+	a.e.line("%s = func() tsgo.Value {", cleanup)
+	a.e.indent++
+	a.e.line("_ = tsgo.TrapValue(func() tsgo.Value {")
+	a.e.indent++
+	a.e.line("return tsgo.IteratorReturn(%s)", iterator)
+	a.e.indent--
+	a.e.line("}, func(reason tsgo.Value) tsgo.Value { return %s(reason) })", a.throwK)
+	k()
+	a.e.indent--
+	a.e.line("}")
+
+	outerBreak := a.breakK
+	end := a.withBreak(outerBreak, func() { a.callClosure(cleanup) })
+	a.breakK = end
+	outerLoop := a.loop
+	a.loop = &loopContext{breakK: end, continueK: func() { a.callClosure(loop) }}
+
+	a.e.line("%s = func() tsgo.Value {", loop)
+	a.e.indent++
+	result := a.names.name("result")
+	a.e.line("%s := tsgo.TrapValue(func() tsgo.Value {", result)
+	a.e.indent++
+	a.e.line("return tsgo.IteratorNext(%s)", iterator)
+	a.e.indent--
+	a.e.line("}, func(reason tsgo.Value) tsgo.Value { return %s(reason) })", a.throwK)
+	a.e.line("if tsgo.IteratorDone(%s) { return %s() }", result, cleanup)
+	raw := a.names.name("raw")
+	a.e.line("%s := tsgo.IteratorValue(%s)", raw, result)
+	valueExpr := &hir.Expr{Kind: hir.ExprIdentifier, Text: raw}
+	bind := func(v *hir.Expr) {
+		a.forOfBinding(s.ForOfInit, a.e.expr(v))
+		a.blockOf(s.Body, func() { a.callClosure(loop) })
+	}
+	if s.Await {
+		a.spill(&hir.Expr{Kind: hir.ExprAwait, Operand: valueExpr}, bind)
+	} else {
+		a.spill(valueExpr, bind)
+	}
+	a.e.indent--
+	a.e.line("}")
+
+	a.loop = outerLoop
+	a.breakK = outerBreak
+
+	source := func(value *hir.Expr) {
+		a.e.line("%s = tsgo.TrapValue(func() tsgo.Value {", iterator)
+		a.e.indent++
+		a.e.line("return tsgo.NewIterator(%s)", a.e.expr(value))
+		a.e.indent--
+		a.e.line("}, func(reason tsgo.Value) tsgo.Value { return %s(reason) })", a.throwK)
+		a.callClosure(loop)
+	}
+	if s.Await {
+		a.spill(&hir.Expr{Kind: hir.ExprAwait, Operand: s.Right}, source)
+	} else {
+		a.spill(s.Right, source)
+	}
+}
+
+func (a *asyncGen) forOfBinding(init *hir.Stmt, value string) {
+	if init != nil && init.Kind == hir.StmtVariable && len(init.Decls) > 0 {
+		d := init.Decls[0]
+		a.assign(a.e.valueName(d.Symbol, d.Name), value)
+		return
+	}
+	if init != nil && init.Expr != nil {
+		a.e.line("_ = %s", a.e.expr(init.Expr))
+	}
+	a.e.line("_ = %s", value)
 }
 
 func (a *asyncGen) loopStmt(s *hir.Stmt, k func()) {
@@ -420,7 +630,8 @@ func (a *asyncGen) spill(n *hir.Expr, k func(*hir.Expr)) {
 			a.e.indent++
 			k(&hir.Expr{Kind: hir.ExprIdentifier, Text: resume})
 			a.e.indent--
-			a.e.line("}, %s)", a.reject)
+			reason := a.names.name("rejectReason")
+			a.e.line("}, func(%s tsgo.Value) { _ = %s(%s) })", reason, a.throwK, reason)
 		})
 	case hir.ExprFunction:
 		k(n)

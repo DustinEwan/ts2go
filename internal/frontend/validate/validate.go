@@ -6,6 +6,7 @@ import (
 
 	"github.com/dusti/ts2go/internal/diag"
 	frontendast "github.com/dusti/ts2go/internal/frontend/ast"
+	"github.com/dusti/ts2go/internal/jsapi"
 	"github.com/dusti/ts2go/internal/source"
 )
 
@@ -78,7 +79,7 @@ var namespaceMembers = map[string]map[string]bool{
 	"Array":   {"isArray": true},
 	"String":  {"fromCharCode": true, "raw": true},
 	"console": {"log": true, "error": true, "warn": true, "info": true},
-	"Promise": {"resolve": true, "reject": true},
+	"Promise": {"resolve": true, "reject": true, "all": true, "race": true},
 	// Number and Boolean have function-call shims but no member shims.
 	"Number":  {},
 	"Boolean": {},
@@ -194,10 +195,6 @@ func (w *walker) noAwait(body func()) {
 	w.awaitable = false
 	body()
 	w.awaitable = old
-}
-
-func isPromiseLikeType(t string) bool {
-	return strings.Contains(t, "PromiseLike") || strings.Contains(t, "Thenable")
 }
 
 func (w *walker) declare(n *frontendast.Node, kind DeclKind) {
@@ -347,7 +344,23 @@ func (w *walker) statement(n *frontendast.Node) {
 	case "Throw":
 		w.expression(n.Expression)
 	case "Try":
-		w.fail("TSG1005", n, "try/catch/finally is not yet conformant; use explicit error values")
+		w.statement(n.Block)
+		if n.Catch != nil {
+			if n.Catch.Text != "" {
+				w.fail("TSG1002", n.Catch, "catch guards are unsupported")
+				return
+			}
+			if n.Catch.Variable != nil {
+				name := declarationName(n.Catch.Variable)
+				if name != nil && (name.Kind == "ObjectPattern" || name.Kind == "ArrayPattern") {
+					w.fail("TSG1002", name, "destructuring catch bindings are unsupported")
+					return
+				}
+				w.declare(name, DeclVariable)
+			}
+			w.statement(n.Catch.Body)
+		}
+		w.statement(n.Finally)
 	case "Block":
 		for _, s := range n.Statements {
 			w.statement(s)
@@ -379,8 +392,31 @@ func (w *walker) statement(n *frontendast.Node) {
 			w.expression(n.Incrementor)
 		}
 		w.statement(n.Body)
-	case "ForOf", "ForIn":
-		w.fail("TSG4001", n, "for-of/for-in requires iterator semantics and is unsupported")
+	case "ForIn":
+		w.fail("TSG4001", n, "for-in is unsupported; use for-of")
+	case "ForOf":
+		if n.Await && !w.awaitable {
+			w.fail("TSG4001", n, "for await is only supported in async functions or at program top level")
+			return
+		}
+		switch n.Left.Kind {
+		case "VariableDeclarationList":
+			for _, d := range n.Left.Declarations {
+				name := declarationName(d)
+				if name != nil && (name.Kind == "ObjectPattern" || name.Kind == "ArrayPattern") {
+					w.fail("TSG1002", name, "destructuring for-of bindings are unsupported")
+					return
+				}
+				w.declare(name, DeclVariable)
+			}
+		case "Identifier":
+			w.expression(n.Left)
+		default:
+			w.fail("TSG1002", n.Left, "for-of left-hand side must be an identifier or variable declaration")
+			return
+		}
+		w.expression(n.Right)
+		w.statement(n.Body)
 	case "Switch":
 		w.expression(n.Expression)
 		for _, c := range n.Clauses {
@@ -468,10 +504,8 @@ func (w *walker) expression(n *frontendast.Node) {
 			w.fail("TSG5001", n, "await without operand")
 			return
 		}
-		if isPromiseLikeType(n.Expression.Type) {
-			w.fail("TSG3002", n.Expression, "thenables/PromiseLike operands are unsupported; use Promise.resolve")
-			return
-		}
+		// PromiseLike values are assimilated at runtime by the deterministic
+		// thenable authority; no static rejection is needed.
 		w.expression(n.Expression)
 	case "Parenthesized", "TypeWrapper":
 		w.expression(n.Expression)
@@ -591,13 +625,23 @@ func (w *walker) memberName(n *frontendast.Node) {
 		w.fail("TSG3002", n, "member %q is unsupported", name)
 		return
 	}
-	// Promise chaining is deliberately unconstrained by the receiver type.
-	if name == "then" {
+	if ns := namespaceOf(n.Object); ns != "" {
+		if !namespaceMembers[ns][name] {
+			w.fail("TSG3002", n, "%s.%s is not supported", ns, name)
+		}
 		return
 	}
-	if ns := namespaceOf(n.Object); ns != "" && !namespaceMembers[ns][name] {
-		w.fail("TSG3002", n, "%s.%s is not supported", ns, name)
+	// Property reads stay dynamic; unsupported *method calls* are checked in
+	// call(). User-defined class methods are discovered from declarations.
+}
+
+func (w *walker) hasDeclaredMethod(name string) bool {
+	for _, d := range w.decls {
+		if d.Kind == DeclMethod && d.Name == name {
+			return true
+		}
 	}
+	return false
 }
 
 func (w *walker) call(n *frontendast.Node) {
@@ -622,6 +666,15 @@ func (w *walker) call(n *frontendast.Node) {
 			return
 		}
 		w.member(callee)
+		if ns := namespaceOf(callee.Object); ns == "" {
+			typeText := ""
+			if callee.Object != nil {
+				typeText = callee.Object.TypeText
+			}
+			if !jsapi.Allows(typeText, callee.Name) && !w.hasDeclaredMethod(callee.Name) {
+				w.fail("TSG3002", callee, "method %q is unsupported", callee.Name)
+			}
+		}
 		return
 	}
 

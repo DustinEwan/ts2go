@@ -125,8 +125,8 @@ var catalog = map[string]CatalogEntry{
 	"TSG1005": {"Unsupported control flow", "This control-flow form is outside the supported subset."},
 	"TSG2001": {"Dynamic object semantics", "Prototype mutation, reflection, descriptors, and dynamic property definitions are unsupported."},
 	"TSG3001": {"Unsupported global or API", "This global or library API has no whitelisted shim."},
-	"TSG3002": {"Unsupported member access or thenable", "This property or method has no conformant runtime representation, or an awaited value is statically PromiseLike/Thenable."},
-	"TSG4001": {"Async subset limit", "Async functions, arrows, methods, await, and top-level await are supported; timers, generators, for-await, and await in prohibited positions are not."},
+	"TSG3002": {"Unsupported member access", "This namespace member or instance method is absent from the shared JS API registry and has no conformant runtime representation."},
+	"TSG4001": {"Async subset limit", "Async functions, methods, await, top-level await, for-await, and structural thenables are supported; timers and generators are not."},
 	"TSG5001": {"Invalid program", "The program could not be lowered safely."},
 }
 

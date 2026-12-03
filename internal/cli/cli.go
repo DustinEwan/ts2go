@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/dusti/ts2go/internal/back/golang"
@@ -25,11 +26,16 @@ import (
 
 const pinnedTypeScript = "5.9.3"
 
+// compilerVersion is part of the cache key so a compiler change can never
+// reuse snapshots produced by an older lowering/emitter.
+const compilerVersion = "1"
+
 type options struct {
-	out    string
-	module string
-	entry  string
-	json   bool
+	out       string
+	module    string
+	entry     string
+	json      bool
+	sourcemap bool
 }
 
 type compiled struct {
@@ -72,8 +78,8 @@ func Run(args []string) int {
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   ts2go check [path] [--entry file] [--json]
-  ts2go build [path] [-o outDir] [-m module] [--entry file]
-  ts2go run [path] [-o outDir] [-m module] [-- args...]
+  ts2go build [path] [-o outDir] [-m module] [--entry file] [--sourcemap]
+  ts2go run [path] [-o outDir] [-m module] [--sourcemap] [-- args...]
   ts2go explain TSG####`)
 }
 
@@ -87,6 +93,7 @@ func newFlags(name string) (*flag.FlagSet, *options) {
 	fs.StringVar(&opts.module, "module", "", "generated Go module path")
 	fs.StringVar(&opts.entry, "entry", "", "entry TypeScript file")
 	fs.BoolVar(&opts.json, "json", false, "emit JSON diagnostics")
+	fs.BoolVar(&opts.sourcemap, "sourcemap", false, "write a JSON source-map side-car")
 	return fs, opts
 }
 
@@ -106,7 +113,7 @@ func parsePath(fs *flag.FlagSet, args []string) (string, []string, error) {
 
 func splitArgs(args []string) ([]string, []string) {
 	var flags, positional []string
-	boolFlags := map[string]bool{"json": true, "h": true, "help": true}
+	boolFlags := map[string]bool{"json": true, "sourcemap": true, "h": true, "help": true}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -161,14 +168,18 @@ func compile(path string, opts *options) (*compiled, error) {
 	for _, in := range inputs {
 		set.Add(in.Path, in.Text)
 	}
-	cache := buildcache.Load(cfg.Root)
-	key := buildcache.Key(inputs, cfg.CompilerOptions, pinnedTypeScript)
+	cacheCtx := buildcache.Context{
+		TypeScriptVersion: pinnedTypeScript,
+		SchemaVersion:     frontendast.SchemaVersion,
+		BridgeHash:        tsapi.Fingerprint(),
+		GoVersion:         runtime.Version(),
+		CompilerVersion:   compilerVersion,
+	}
+	cache := buildcache.Load(cfg.Root, cacheCtx)
+	key := buildcache.Key(inputs, cfg.CompilerOptions, cacheCtx)
 	var snapshot *frontendast.Snapshot
-	if entry, ok := cache.Entries[key]; ok && entry.Snapshot != nil && entry.Snapshot.TypeScriptVersion == pinnedTypeScript {
-		snapshot = entry.Snapshot
-		for i := range snapshot.Files {
-			snapshot.Files[i] = frontendast.AnnotateFile(snapshot.Files[i])
-		}
+	if cached, ok := cache.Snapshot(key); ok {
+		snapshot = cached
 	} else {
 		client, err := tsapi.New()
 		if err != nil {
@@ -178,8 +189,9 @@ func compile(path string, opts *options) (*compiled, error) {
 		if err != nil {
 			return nil, err
 		}
-		cache.Entries[key] = buildcache.Entry{Key: key, Snapshot: snapshot}
-		_ = cache.Save(cfg.Root)
+		if err := cache.Put(key, snapshot); err != nil {
+			return nil, err
+		}
 	}
 	entry := config.EntryPath(cfg, inputs)
 	result := validate.Validate(snapshot, entry)
@@ -243,7 +255,7 @@ func runBuild(args []string, execute bool) int {
 	}
 
 	lowered := lower.Lower(c.program)
-	generated, err := golang.Emit(lowered)
+	generated, spans, err := golang.EmitWithMap(lowered)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -260,6 +272,19 @@ func runBuild(args []string, execute bool) int {
 	if err := os.WriteFile(filepath.Join(outDir, "main.go"), generated, 0o644); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
+	}
+	if opts.sourcemap {
+		sourceMap := golang.BuildSourceMap(generated, spans)
+		data, err := json.MarshalIndent(sourceMap, "", "  ")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		data = append(data, '\n')
+		if err := os.WriteFile(filepath.Join(outDir, "main.go.map"), data, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
 	}
 	root, err := moduleRoot()
 	if err != nil {

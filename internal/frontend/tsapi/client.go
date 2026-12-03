@@ -4,6 +4,8 @@ package tsapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -43,6 +45,21 @@ func New() (*Client, error) {
 		return nil, fmt.Errorf("node executable %q not found: %w", node, err)
 	}
 	return &Client{BridgePath: bridge, Node: node}, nil
+}
+
+// Fingerprint hashes the bridge source. A changed bridge produces a new
+// cache key even when the schema number is unchanged.
+func Fingerprint() string {
+	root, err := repoRoot()
+	if err != nil {
+		return "unavailable"
+	}
+	data, err := os.ReadFile(filepath.Join(root, "tools", "tsapi", "bridge.js"))
+	if err != nil {
+		return "unavailable"
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 func repoRoot() (string, error) {
@@ -88,8 +105,8 @@ func (c *Client) Snapshot(ctx context.Context, inputs []source.Input, compilerOp
 	if err := json.Unmarshal(stdout.Bytes(), &snapshot); err != nil {
 		return nil, fmt.Errorf("decode tsapi response: %w", err)
 	}
-	if snapshot.SchemaVersion != 2 {
-		return nil, fmt.Errorf("unsupported snapshot schema %d", snapshot.SchemaVersion)
+	if snapshot.SchemaVersion != frontendast.SchemaVersion {
+		return nil, fmt.Errorf("unsupported snapshot schema %d, want %d", snapshot.SchemaVersion, frontendast.SchemaVersion)
 	}
 	for i := range snapshot.Files {
 		snapshot.Files[i] = frontendast.AnnotateFile(snapshot.Files[i])

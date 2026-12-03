@@ -1,0 +1,6 @@
+{
+  "entry": "main.ts",
+  "outDir": "build",
+  "module": "example.com/ts2go/array_methods",
+  "strict": true
+}

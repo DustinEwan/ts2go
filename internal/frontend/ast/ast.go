@@ -3,6 +3,10 @@ package ast
 
 import "github.com/dusti/ts2go/internal/source"
 
+// SchemaVersion is the frontend snapshot schema produced by bridge.js.
+// Bump it whenever the AST shape changes so stale snapshots are discarded.
+const SchemaVersion = 3
+
 // Snapshot is produced by tools/tsapi/bridge.js.
 type Snapshot struct {
 	SchemaVersion     int               `json:"schemaVersion"`
@@ -53,6 +57,9 @@ type Node struct {
 	Imported     string   `json:"imported"`
 	Local        string   `json:"local"`
 	Flags        int      `json:"flags"`
+	Async        bool     `json:"async"`
+	Await        bool     `json:"await"`
+	Thenable     bool     `json:"thenable"`
 	Computed     bool     `json:"computed"`
 	Optional     bool     `json:"optional"`
 	Rest         bool     `json:"rest"`

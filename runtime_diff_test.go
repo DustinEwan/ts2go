@@ -1,10 +1,10 @@
 package ts2go_test
 
 import (
-	"os/exec"
 	"strings"
 	"testing"
 
+	nodeoracle "github.com/dusti/ts2go/internal/testutil/node"
 	"github.com/dusti/ts2go/runtime/tsgo"
 )
 
@@ -24,10 +24,11 @@ const values = [
 ];
 process.stdout.write(values.join("\n") + "\n");
 `
-	out, err := exec.Command("node", "-e", script).CombinedOutput()
-	if err != nil {
-		t.Fatalf("run Node oracle: %v\n%s", err, out)
+	oracle := nodeoracle.RunScript(t, script)
+	if oracle.ExitCode != 0 {
+		t.Fatalf("Node oracle exited %d\nstdout:\n%s\nstderr:\n%s", oracle.ExitCode, oracle.Stdout, oracle.Stderr)
 	}
+	out := oracle.Stdout
 
 	obj := tsgo.NewObject()
 	tsgo.Set(obj, tsgo.String("2"), tsgo.String("b"))

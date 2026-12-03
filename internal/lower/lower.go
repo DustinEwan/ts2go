@@ -141,8 +141,16 @@ func walkStmt(s *hir.Stmt, visit func(symbol, fallback string)) {
 	walkExpr(s.Condition, visit)
 	walkExpr(s.Update, visit)
 	walkStmt(s.Init, visit)
+	walkStmt(s.ForOfInit, visit)
+	walkExpr(s.Right, visit)
 	walkBlock(s.Body, visit)
 	walkBlock(s.Else, visit)
+	walkBlock(s.Try, visit)
+	walkBlock(s.Finally, visit)
+	if s.Catch != nil {
+		visit(s.Catch.Symbol, s.Catch.Binding)
+		walkBlock(s.Catch.Body, visit)
+	}
 	for _, c := range s.Clauses {
 		walkExpr(c.Expression, visit)
 		walkBlock(c.Body, visit)

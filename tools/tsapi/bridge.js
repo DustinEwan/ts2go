@@ -4,7 +4,7 @@
 const ts = require('typescript');
 const path = require('path');
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const TYPESCRIPT_VERSION = ts.version;
 
 function normalizePath(p) {
@@ -65,7 +65,18 @@ function serialize(sourceFile, checker, node, ctx) {
   let type;
   try {
     type = checker.getTypeAtLocation(node);
-    if (type) out.type = checker.typeToString(type, node, ts.TypeFormatFlags.NoTruncation);
+    if (type) {
+      out.type = checker.typeToString(type, node, ts.TypeFormatFlags.NoTruncation);
+      const apparent = checker.getApparentType ? checker.getApparentType(type) : type;
+      const then = checker.getPropertyOfType(apparent, 'then');
+      if (then) {
+        const thenType = checker.getTypeOfSymbolAtLocation(then, node);
+        const signatures = checker.getSignaturesOfType
+          ? checker.getSignaturesOfType(thenType, ts.SignatureKind.Call)
+          : thenType.getCallSignatures();
+        out.thenable = signatures.length > 0;
+      }
+    }
   } catch (_) {
     // Some synthetic nodes have no type; ignore.
   }
@@ -357,6 +368,7 @@ function serialize(sourceFile, checker, node, ctx) {
       break;
     case ts.SyntaxKind.CatchClause:
       out.kind = 'Catch';
+      set('text', node.whenClause ? node.whenClause.getText(sourceFile) : undefined);
       child('variable', node.variableDeclaration);
       child('body', node.block);
       break;
