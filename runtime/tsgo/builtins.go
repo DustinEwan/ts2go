@@ -61,13 +61,14 @@ func objectMethod(name string) (Value, bool) {
 func getOwnMember(v Value, key string) (Value, bool) {
 	switch v.kind {
 	case KindObject:
+		v.object.syncSlots()
 		return findProp(v.object.props, key)
 	case KindArray:
 		if i, ok := arrayIndex(key); ok {
-			if value, present := v.array.elems[i]; present {
-				return value, true
+			if !v.array.Has(i) {
+				return Undefined, false
 			}
-			return Undefined, false
+			return v.array.Get(i), true
 		}
 		if key == "length" {
 			return Number(float64(v.array.length)), true
@@ -403,18 +404,9 @@ func arrayMethod(a *Array, name string) (Value, bool) {
 	case "reverse":
 		return Native(func(_ ...Value) Value {
 			for i, j := 0, a.length-1; i < j; i, j = i+1, j-1 {
-				vi, iok := a.elems[i]
-				vj, jok := a.elems[j]
-				if iok {
-					a.elems[j] = vi
-				} else {
-					delete(a.elems, j)
-				}
-				if jok {
-					a.elems[i] = vj
-				} else {
-					delete(a.elems, i)
-				}
+				vi, vj := a.Get(i), a.Get(j)
+				a.Set(j, vi)
+				a.Set(i, vj)
 			}
 			return self
 		}), true
@@ -439,7 +431,7 @@ func arrayMethod(a *Array, name string) (Value, bool) {
 				out.length = n
 				for i := 0; i < n; i++ {
 					if a.Has(i) {
-						out.elems[i] = CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)
+						out.Set(i, CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self))
 					}
 				}
 				return ArrayValue(out)
@@ -616,7 +608,7 @@ func arrayMethod(a *Array, name string) (Value, bool) {
 			mapped.length = n
 			for i := 0; i < n; i++ {
 				if a.Has(i) {
-					mapped.elems[i] = CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)
+					mapped.Set(i, CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self))
 				}
 			}
 			return arrayFlat(mapped, 1)
@@ -633,14 +625,9 @@ func arrayShift(a *Array) Value {
 	}
 	first := a.Get(0)
 	for i := 1; i < a.length; i++ {
-		if a.Has(i) {
-			a.elems[i-1] = a.elems[i]
-		} else {
-			delete(a.elems, i-1)
-		}
+		a.Set(i-1, a.Get(i))
 	}
-	delete(a.elems, a.length-1)
-	a.length--
+	a.SetLength(a.length - 1)
 	return first
 }
 
@@ -652,13 +639,9 @@ func arrayUnshift(a *Array, values ...Value) int {
 	if n > 0 {
 		oldLength := a.length
 		for i := oldLength - 1; i >= 0; i-- {
-			if a.Has(i) {
-				a.elems[i+n] = a.elems[i]
-			} else {
-				delete(a.elems, i+n)
-			}
+			a.Set(i+n, a.Get(i))
 		}
-		a.length = oldLength + n
+		a.SetLength(oldLength + n)
 		for i, v := range values {
 			a.Set(i, v)
 		}
@@ -732,7 +715,7 @@ func arraySplice(a *Array, args []Value) Value {
 	removed.length = deleteCount
 	for i := 0; i < deleteCount; i++ {
 		if a.Has(start + i) {
-			removed.elems[i] = a.Get(start + i)
+			removed.Set(i, a.Get(start+i))
 		}
 	}
 
@@ -810,7 +793,7 @@ func arraySlice(a *Array, startArg, endArg Value) Value {
 	out.length = end - start
 	for i := start; i < end; i++ {
 		if a.Has(i) {
-			out.elems[i-start] = a.Get(i)
+			out.Set(i-start, a.Get(i))
 		}
 	}
 	return ArrayValue(out)
@@ -820,7 +803,7 @@ func arrayConcat(a *Array, args []Value) Value {
 	out := newArray()
 	for i := 0; i < a.length; i++ {
 		if a.Has(i) {
-			out.elems[i] = a.Get(i)
+			out.Set(i, a.Get(i))
 		}
 	}
 	out.length = a.length
@@ -831,7 +814,7 @@ func arrayConcat(a *Array, args []Value) Value {
 			out.length += b.length
 			for i := 0; i < b.length; i++ {
 				if b.Has(i) {
-					out.elems[base+i] = b.Get(i)
+					out.Set(base+i, b.Get(i))
 				}
 			}
 		} else {

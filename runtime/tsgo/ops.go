@@ -2,6 +2,22 @@ package tsgo
 
 import "math"
 
+// Num extracts a numeric operand without the full ToNumber coercion path.
+// Non-numbers still use JavaScript coercion.
+func Num(v Value) float64 {
+	if v.kind == KindNumber {
+		return v.num
+	}
+	return v.ToNumber()
+}
+
+// FMod implements JavaScript's floating-point remainder for specialized code.
+func FMod(a, b float64) float64 { return math.Mod(a, b) }
+
+// FDiv performs floating-point division without compile-time constant folding,
+// preserving JavaScript's infinity/NaN behavior for zero divisors.
+func FDiv(a, b float64) float64 { return a / b }
+
 // Add implements JavaScript +. If either primitive operand is a string the
 // operands are concatenated; otherwise they are added numerically.
 func Add(a, b Value) Value {

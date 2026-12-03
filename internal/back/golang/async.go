@@ -134,6 +134,42 @@ func canUseSyncStatement(s *hir.Stmt) bool {
 	case hir.StmtVariable, hir.StmtExpression, hir.StmtImport, hir.StmtEmpty,
 		hir.StmtFunction, hir.StmtClass, hir.StmtEnum, hir.StmtTypeOnly:
 		return true
+	case hir.StmtWhile, hir.StmtDoWhile, hir.StmtFor:
+		return !stmtHasAsyncExit(s)
+	}
+	return false
+}
+
+// stmtHasAsyncExit reports whether a statement contains a control-flow exit
+// that a synchronous emission would return from the wrong Go closure.
+func stmtHasAsyncExit(s *hir.Stmt) bool {
+	if s == nil || s.Kind == hir.StmtFunction || s.Kind == hir.StmtClass {
+		return false
+	}
+	if s.Kind == hir.StmtReturn || s.Kind == hir.StmtThrow {
+		return true
+	}
+	for _, b := range []*hir.Block{s.Body, s.Else} {
+		if blockHasAsyncExit(b) {
+			return true
+		}
+	}
+	for _, c := range s.Clauses {
+		if blockHasAsyncExit(c.Body) {
+			return true
+		}
+	}
+	return false
+}
+
+func blockHasAsyncExit(b *hir.Block) bool {
+	if b == nil {
+		return false
+	}
+	for _, s := range b.Statements {
+		if stmtHasAsyncExit(s) {
+			return true
+		}
 	}
 	return false
 }
@@ -293,6 +329,16 @@ func (a *asyncGen) declaration(d *hir.Decl, k func()) {
 	value := d.Init
 	if value == nil {
 		a.assign(name, "tsgo.Undefined")
+		k()
+		return
+	}
+	if a.e.numericSymbols[d.Symbol] {
+		a.assign(name, a.e.numExpr(value))
+		k()
+		return
+	}
+	if a.e.arraySymbols[d.Symbol] {
+		a.assign(name, a.e.arrayInitExpr(value))
 		k()
 		return
 	}

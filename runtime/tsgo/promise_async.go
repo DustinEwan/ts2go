@@ -48,6 +48,7 @@ func AsyncStart(start func(resolve, reject func(Value)) Value) Value {
 // The value is resolved with Promise.resolve semantics; a rejection routes to
 // the async body's reject callback instead of rejecting the derived promise.
 func Await(value Value, resume func(Value) Value, reject func(Value)) Value {
+	value = promiseFromFast(value)
 	onFulfilled := Func(func(this Value, args ...Value) Value {
 		TryCatch(func() { _ = resume(Arg(args, 0)) }, reject)
 		return Undefined

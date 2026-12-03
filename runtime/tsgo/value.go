@@ -19,6 +19,7 @@ const (
 	KindObject
 	KindArray
 	KindFunction
+	KindFastChain
 )
 
 // Value is a tagged JavaScript value. Its representation is intentionally
@@ -30,6 +31,8 @@ type Value struct {
 	object   *Object
 	array    *Array
 	function *functionValue
+	fast     *fastChain
+	batch    *chainBatch
 }
 
 // Undefined and Null are the corresponding JavaScript singleton values.
@@ -187,6 +190,8 @@ func (v Value) ToStringValue() Value {
 		return String("false")
 	case KindNumber:
 		return String(formatNumberJS(v.num))
+	case KindFastChain:
+		return Literal("[object Promise]")
 	case KindString:
 		return v
 	default:
@@ -239,6 +244,11 @@ func StrictEqual(a, b Value) bool {
 		return a.function == b.function
 	case KindBoolean:
 		return a.num == b.num
+	case KindFastChain:
+		if a.batch != nil || b.batch != nil {
+			return a.batch == b.batch && a.num == b.num
+		}
+		return a.fast == b.fast
 	}
 	return false
 }

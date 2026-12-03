@@ -18,18 +18,123 @@ type jsonState struct {
 // argument. Undefined properties are omitted, array holes and unsupported
 // values become null, and object keys keep JavaScript enumeration order.
 func JSONStringify(v Value) Value {
-	state := &jsonState{
-		objects: make(map[*Object]bool),
-		arrays:  make(map[*Array]bool),
-	}
-	text, ok := stringifyValue(v, "", state)
-	if !ok {
+	var b strings.Builder
+	if !stringifyValue(v, "", &b, &jsonState{}) {
 		return Undefined
 	}
-	return String(text)
+	return String(b.String())
 }
 
-func stringifyValue(v Value, key string, state *jsonState) (string, bool) {
+// JSONStringifyFast skips toJSON lookups for plain primitive trees and falls
+// back to JSONStringify when a custom toJSON or unsupported value is present.
+func JSONStringifyFast(v Value) Value {
+	var b strings.Builder
+	if stringifyValueFast(v, &b, &jsonState{}) {
+		return String(b.String())
+	}
+	return JSONStringify(v)
+}
+
+func stringifyValueFast(v Value, b *strings.Builder, state *jsonState) bool {
+	switch v.kind {
+	case KindUndefined, KindFunction:
+		return false
+	case KindNull:
+		b.WriteString("null")
+		return true
+	case KindBoolean:
+		if v.num != 0 {
+			b.WriteString("true")
+		} else {
+			b.WriteString("false")
+		}
+		return true
+	case KindNumber:
+		if math.IsNaN(v.num) || math.IsInf(v.num, 0) {
+			b.WriteString("null")
+		} else {
+			b.WriteString(formatNumberJS(v.num))
+		}
+		return true
+	case KindString:
+		b.WriteString(quoteJSONString(v.units))
+		return true
+	case KindObject:
+		o := v.object
+		o.syncSlots()
+		if o == nil {
+			b.WriteString("null")
+			return true
+		}
+		if o.hidden != nil || o.isPromise {
+			return false
+		}
+		if _, ok := findProp(o.props, "toJSON"); ok {
+			return false
+		}
+		if state.objects == nil {
+			state.objects = make(map[*Object]bool)
+		}
+		if state.objects[o] {
+			Throw(TypeError("Converting circular structure to JSON"))
+		}
+		state.objects[o] = true
+		defer delete(state.objects, o)
+		b.WriteByte('{')
+		first := true
+		for _, p := range orderedProps(o.props) {
+			if p.value.kind == KindUndefined || p.value.kind == KindFunction {
+				continue
+			}
+			var valueBuilder strings.Builder
+			if !stringifyValueFast(p.value, &valueBuilder, state) {
+				return false
+			}
+			if !first {
+				b.WriteByte(',')
+			}
+			first = false
+			b.WriteString(quoteJSONGoString(p.key))
+			b.WriteByte(':')
+			b.WriteString(valueBuilder.String())
+		}
+		b.WriteByte('}')
+		return true
+	case KindArray:
+		a := v.array
+		if a == nil {
+			b.WriteString("null")
+			return true
+		}
+		if _, ok := findProp(a.props, "toJSON"); ok {
+			return false
+		}
+		if state.arrays == nil {
+			state.arrays = make(map[*Array]bool)
+		}
+		if state.arrays[a] {
+			Throw(TypeError("Converting circular structure to JSON"))
+		}
+		state.arrays[a] = true
+		defer delete(state.arrays, a)
+		b.WriteByte('[')
+		for i := 0; i < a.length; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			element := a.Get(i)
+			if element.kind == KindUndefined || element.kind == KindFunction ||
+				!stringifyValueFast(element, b, state) {
+				b.WriteString("null")
+			}
+		}
+		b.WriteByte(']')
+		return true
+	}
+	return false
+}
+
+func stringifyValue(v Value, key string, b *strings.Builder, state *jsonState) bool {
 	if isObjectLike(v) {
 		if result, ok := callMember(v, "toJSON", String(key)); ok {
 			v = result
@@ -37,64 +142,111 @@ func stringifyValue(v Value, key string, state *jsonState) (string, bool) {
 	}
 	switch v.kind {
 	case KindUndefined, KindFunction:
-		return "", false
+		return false
 	case KindNull:
-		return "null", true
+		b.WriteString("null")
+		return true
 	case KindBoolean:
 		if v.num != 0 {
-			return "true", true
+			b.WriteString("true")
+		} else {
+			b.WriteString("false")
 		}
-		return "false", true
+		return true
 	case KindNumber:
 		if math.IsNaN(v.num) || math.IsInf(v.num, 0) {
-			return "null", true
+			b.WriteString("null")
+		} else {
+			b.WriteString(formatNumberJS(v.num))
 		}
-		return formatNumberJS(v.num), true
+		return true
 	case KindString:
-		return quoteJSONString(v.units), true
+		b.WriteString(quoteJSONString(v.units))
+		return true
 	case KindObject:
 		o := v.object
+		o.syncSlots()
+		if o == nil {
+			b.WriteString("null")
+			return true
+		}
+		if state.objects == nil {
+			state.objects = make(map[*Object]bool)
+		}
 		if state.objects[o] {
 			Throw(TypeError("Converting circular structure to JSON"))
 		}
 		state.objects[o] = true
 		defer delete(state.objects, o)
-		parts := make([]string, 0, len(o.props))
+		b.WriteByte('{')
+		first := true
 		for _, p := range orderedProps(o.props) {
 			if p.value.kind == KindUndefined || p.value.kind == KindFunction {
 				continue
 			}
-			value, ok := stringifyValue(p.value, p.key, state)
-			if !ok {
+			var valueBuilder strings.Builder
+			if !stringifyValue(p.value, p.key, &valueBuilder, state) {
 				continue
 			}
-			parts = append(parts, quoteJSONString(utf16FromGo(p.key))+":"+value)
+			if !first {
+				b.WriteByte(',')
+			}
+			first = false
+			b.WriteString(quoteJSONGoString(p.key))
+			b.WriteByte(':')
+			b.WriteString(valueBuilder.String())
 		}
-		return "{" + strings.Join(parts, ",") + "}", true
+		b.WriteByte('}')
+		return true
 	case KindArray:
 		a := v.array
+		if a == nil {
+			b.WriteString("null")
+			return true
+		}
+		if state.arrays == nil {
+			state.arrays = make(map[*Array]bool)
+		}
 		if state.arrays[a] {
 			Throw(TypeError("Converting circular structure to JSON"))
 		}
 		state.arrays[a] = true
 		defer delete(state.arrays, a)
-		parts := make([]string, a.length)
+		b.WriteByte('[')
 		for i := 0; i < a.length; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
 			element := a.Get(i)
-			if element.kind == KindUndefined || element.kind == KindFunction {
-				parts[i] = "null"
-				continue
+			if element.kind == KindUndefined || element.kind == KindFunction ||
+				!stringifyValue(element, strconv.Itoa(i), b, state) {
+				b.WriteString("null")
 			}
-			text, ok := stringifyValue(element, strconv.Itoa(i), state)
-			if !ok {
-				parts[i] = "null"
-				continue
-			}
-			parts[i] = text
 		}
-		return "[" + strings.Join(parts, ",") + "]", true
+		b.WriteByte(']')
+		return true
 	}
-	return "", false
+	return false
+}
+
+func quoteJSONGoString(s string) string {
+	simple := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c > 0x7e || c == '"' || c == '\\' {
+			simple = false
+			break
+		}
+	}
+	if simple {
+		var b strings.Builder
+		b.Grow(len(s) + 2)
+		b.WriteByte('"')
+		b.WriteString(s)
+		b.WriteByte('"')
+		return b.String()
+	}
+	return quoteJSONString(utf16FromGo(s))
 }
 
 // quoteJSONString escapes only the characters required by JSON. HTML-sensitive
@@ -165,6 +317,141 @@ func JSONParse(text string) Value {
 // with the ECMAScript walk: children are visited before their parent, the
 // root is visited last with the empty key, and each call receives the holder
 // of the property as its this value. Returning undefined deletes a property.
+// JSONRoundtripNumber implements JSON.parse(JSON.stringify(v), reviver) for a
+// statically detected numeric-increment reviver without materializing the text.
+func JSONRoundtripNumber(v Value, delta float64) Value {
+	if result, ok := cloneJSONNumber(v, delta, &jsonState{}); ok {
+		return result
+	}
+	return JSONParseNumberReviver(JSONStringify(v), delta)
+}
+
+func cloneJSONNumber(v Value, delta float64, state *jsonState) (Value, bool) {
+	switch v.kind {
+	case KindNull, KindBoolean, KindString:
+		return v, true
+	case KindNumber:
+		if math.IsNaN(v.num) || math.IsInf(v.num, 0) {
+			return Null, true
+		}
+		if delta == 0 {
+			return v, true
+		}
+		result := v.num + delta
+		if math.IsNaN(result) || math.IsInf(result, 0) {
+			return Null, true
+		}
+		return Number(result), true
+	case KindObject:
+		o := v.object
+		o.syncSlots()
+		if o == nil {
+			return Null, true
+		}
+		if o.hidden != nil || o.isPromise {
+			return Undefined, false
+		}
+		if _, ok := findProp(o.props, "toJSON"); ok {
+			return Undefined, false
+		}
+		if state.objects == nil {
+			state.objects = make(map[*Object]bool)
+		}
+		if state.objects[o] {
+			Throw(TypeError("Converting circular structure to JSON"))
+		}
+		state.objects[o] = true
+		defer delete(state.objects, o)
+		result := ObjectValue(&Object{props: make([]property, 0, len(o.props))})
+		resultProps := &result.Object().props
+		for _, p := range orderedProps(o.props) {
+			if p.value.kind == KindUndefined || p.value.kind == KindFunction {
+				continue
+			}
+			cloned, ok := cloneJSONNumber(p.value, delta, state)
+			if !ok {
+				continue
+			}
+			*resultProps = append(*resultProps, property{key: p.key, value: cloned})
+		}
+		return result, true
+	case KindArray:
+		a := v.array
+		if a == nil {
+			return Null, true
+		}
+		if _, ok := findProp(a.props, "toJSON"); ok {
+			return Undefined, false
+		}
+		if state.arrays == nil {
+			state.arrays = make(map[*Array]bool)
+		}
+		if state.arrays[a] {
+			Throw(TypeError("Converting circular structure to JSON"))
+		}
+		state.arrays[a] = true
+		defer delete(state.arrays, a)
+		values := make([]Value, a.length)
+		for i := range values {
+			element := a.Get(i)
+			if element.kind == KindUndefined || element.kind == KindFunction {
+				values[i] = Null
+				continue
+			}
+			cloned, ok := cloneJSONNumber(element, delta, state)
+			if !ok {
+				values[i] = Null
+				continue
+			}
+			values[i] = cloned
+		}
+		return ArrayFromValues(values), true
+	}
+	return Undefined, false
+}
+
+// JSONParseNumberReviver applies a statically detected numeric-increment
+// reviver while parsing, without invoking a JS callback for every property.
+func JSONParseNumberReviver(text Value, delta float64) Value {
+	p := &jsonParser{src: text.GoString(), numberDelta: delta}
+	p.ws()
+	value := p.value()
+	p.ws()
+	if p.pos != len(p.src) {
+		p.syntax("unexpected trailing characters")
+	}
+	return value
+}
+
+func incrementJSONNumbers(v Value, delta float64) {
+	switch v.kind {
+	case KindObject:
+		if v.object == nil {
+			return
+		}
+		for i := range v.object.props {
+			p := &v.object.props[i]
+			if p.value.kind == KindNumber {
+				p.value = Number(p.value.num + delta)
+			} else {
+				incrementJSONNumbers(p.value, delta)
+			}
+		}
+	case KindArray:
+		if v.array == nil {
+			return
+		}
+		for i := 0; i < v.array.length; i++ {
+			element := v.array.Get(i)
+			if element.kind == KindNumber {
+				v.array.Set(i, Number(element.num+delta))
+			} else {
+				incrementJSONNumbers(element, delta)
+			}
+		}
+	}
+}
+
 func JSONParseValue(text Value, reviver ...Value) Value {
 	parsed := JSONParse(text.GoString())
 	fn := Arg(reviver, 0)
@@ -172,15 +459,45 @@ func JSONParseValue(text Value, reviver ...Value) Value {
 		return parsed
 	}
 	holder := NewObject()
-	holder.Object().Set(String(""), parsed)
+	holder.Object().Set(Key(""), parsed)
 	internalizeJSONProperty(holder, "", fn)
-	return Get(holder, String(""))
+	return Get(holder, Key(""))
 }
 
 // internalizeJSONProperty walks one property of a parsed JSON value, applying
 // reviver to the value after all of its children have been visited.
+func setMemberString(holder Value, key string, value Value) {
+	switch holder.kind {
+	case KindObject:
+		setProp(&holder.object.props, key, value)
+	case KindArray:
+		if i, ok := arrayIndex(key); ok {
+			holder.array.Set(i, value)
+			return
+		}
+		setProp(&holder.array.props, key, value)
+	default:
+		Set(holder, Key(key), value)
+	}
+}
+
+func deleteMemberString(holder Value, key string) {
+	switch holder.kind {
+	case KindObject:
+		deleteProp(&holder.object.props, key)
+	case KindArray:
+		if i, ok := arrayIndex(key); ok {
+			holder.array.Delete(i)
+			return
+		}
+		deleteProp(&holder.array.props, key)
+	default:
+		Delete(holder, Key(key))
+	}
+}
+
 func internalizeJSONProperty(holder Value, key string, reviver Value) Value {
-	value := Get(holder, String(key))
+	value, _ := getMember(holder, key)
 	switch value.kind {
 	case KindObject:
 		keys := value.object.Keys()
@@ -190,28 +507,29 @@ func internalizeJSONProperty(holder Value, key string, reviver Value) Value {
 	case KindArray:
 		// Snapshot the present indices so reviver mutations cannot change
 		// which original elements are visited.
-		indices := make([]string, 0, value.array.length)
+		indices := make([]int, 0, value.array.length)
 		for i := 0; i < value.array.length; i++ {
 			if value.array.Has(i) {
-				indices = append(indices, strconv.Itoa(i))
+				indices = append(indices, i)
 			}
 		}
-		for _, child := range indices {
-			internalizeJSONProperty(value, child, reviver)
+		for _, index := range indices {
+			internalizeJSONProperty(value, strconv.Itoa(index), reviver)
 		}
 	}
-	replacement := CallValueOn(reviver, holder, String(key), value)
+	replacement := CallValueOn2(reviver, holder, Key(key), value)
 	if replacement.IsUndefined() {
-		Delete(holder, String(key))
+		deleteMemberString(holder, key)
 		return Undefined
 	}
-	Set(holder, String(key), replacement)
+	setMemberString(holder, key, replacement)
 	return replacement
 }
 
 type jsonParser struct {
-	src string
-	pos int
+	src         string
+	pos         int
+	numberDelta float64
 }
 
 func (p *jsonParser) syntax(what string) {
@@ -294,7 +612,7 @@ func (p *jsonParser) object() Value {
 		p.ws()
 		p.expect(':')
 		value := p.value()
-		o.Object().Set(String(key), value)
+		setProp(&o.Object().props, key, value)
 		p.ws()
 		switch p.peek() {
 		case '}':
@@ -333,7 +651,7 @@ func (p *jsonParser) array() Value {
 
 func (p *jsonParser) string() []uint16 {
 	p.expect('"')
-	units := make([]uint16, 0, len(p.src)-p.pos)
+	units := make([]uint16, 0, 16)
 	for p.pos < len(p.src) {
 		c := p.src[p.pos]
 		switch {
@@ -465,5 +783,15 @@ func (p *jsonParser) number() Value {
 			p.syntax("invalid number")
 		}
 	}
-	return Number(n)
+	if math.IsNaN(n) || math.IsInf(n, 0) {
+		return Null
+	}
+	if p.numberDelta == 0 {
+		return Number(n)
+	}
+	result := n + p.numberDelta
+	if math.IsNaN(result) || math.IsInf(result, 0) {
+		return Null
+	}
+	return Number(result)
 }

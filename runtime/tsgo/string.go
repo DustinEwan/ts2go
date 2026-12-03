@@ -246,6 +246,14 @@ func isDecimalNumericLiteral(s string) bool {
 	return i == len(s)
 }
 
+// NumberString converts a specialized numeric value to its JS string form.
+func NumberString(f float64) Value {
+	if f >= 0 && f < 10 && f == math.Trunc(f) {
+		return DigitString(int(f))
+	}
+	return String(formatNumberJS(f))
+}
+
 // formatNumberJS formats a float64 using the JavaScript Number::toString
 // notation rules: shortest round-tripping digits, fixed notation for exponents
 // in [-6, 21), and exponential notation otherwise.

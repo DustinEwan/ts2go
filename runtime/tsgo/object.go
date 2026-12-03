@@ -18,16 +18,66 @@ type Object struct {
 	props []property
 	// hidden holds private runtime state and prototype-like members. It is
 	// deliberately outside props so enumeration and JSON never see it.
-	hidden map[string]any
+	hidden      map[string]any
+	numbers     []float64
+	slotKeys    []string
+	dirty       []bool
+	promiseData promiseData
+	isPromise   bool
+
+	// fastPromise marks a numerically specialized pending promise. Its
+	// waiters observe only numeric fulfillment (or a rejection reason).
+	fastPromise   bool
+	fastState     promiseState
+	fastNum       float64
+	fastReason    Value
+	fastInput     float64
+	fastCB1       func(float64) float64
+	fastCB2       func(float64) float64
+	fastScheduled bool
+	fastWaiter    func(promiseState, float64, Value)
+	fastWaiters   []func(promiseState, float64, Value)
 }
 
-// Array is sparse JavaScript array storage. Holes are simply absent entries;
-// length is tracked separately so trailing holes are observable.
+// syncSlots materializes fast numeric slots into ordinary enumerable
+// properties. It is called only on generic property/enumeration access.
+func (o *Object) syncSlots() {
+	if o == nil {
+		return
+	}
+	for i, isDirty := range o.dirty {
+		if !isDirty || i >= len(o.slotKeys) || o.slotKeys[i] == "" {
+			continue
+		}
+		setProp(&o.props, o.slotKeys[i], Number(o.numbers[i]))
+		o.dirty[i] = false
+	}
+}
+
+// Array is JavaScript array storage. Dense indices live in a slice; very
+// large sparse indices live in a map. Holes are represented by the zero Value
+// (undefined), and length is tracked separately so trailing holes are visible.
 type Array struct {
 	length int
-	elems  map[int]Value
+	items  []Value
+	sparse map[int]Value
 	props  []property
+	// chars is a compact representation for arrays produced by split("").
+	chars []uint16
 }
+
+func (a *Array) materializeChars() {
+	if a == nil || a.chars == nil {
+		return
+	}
+	a.items = make([]Value, len(a.chars))
+	for i, unit := range a.chars {
+		a.items[i] = CharString(unit)
+	}
+	a.chars = nil
+}
+
+const maxDenseArrayIndex = 1 << 20
 
 // NewObject creates an empty object value.
 func NewObject() Value {
@@ -39,16 +89,122 @@ func NewObject() Value {
 func NewArray(elements ...Value) Value {
 	a := newArray()
 	a.length = len(elements)
-	for i, v := range elements {
-		if !v.IsUndefined() {
-			a.elems[i] = v
-		}
-	}
+	a.items = append(a.items, elements...)
 	return ArrayValue(a)
 }
 
 func newArray() *Array {
-	return &Array{elems: make(map[int]Value)}
+	return &Array{}
+}
+
+// ArrayFromValues creates an array that owns values without copying it.
+func ArrayFromValues(values []Value) Value {
+	a := newArray()
+	a.length = len(values)
+	a.items = values
+	return ArrayValue(a)
+}
+
+// NewArrayValue creates a raw array instance for statically typed emitted code.
+func NewArrayValue() *Array {
+	return newArray()
+}
+
+// LengthNum returns the array length as a JS number.
+func (a *Array) LengthNum() float64 {
+	if a == nil {
+		return 0
+	}
+	return float64(a.length)
+}
+
+// GetNum reads a numeric index, falling back to ordinary property semantics
+// for non-canonical indices.
+func (a *Array) GetNum(index float64) Value {
+	if a == nil {
+		return Undefined
+	}
+	if i, ok := numericIndex(index); ok {
+		return a.Get(i)
+	}
+	return Get(ArrayValue(a), Number(index))
+}
+
+// SetNum writes a numeric index and returns the assigned value.
+// CharsLengthNum returns the length of a split-char array's joined form.
+func (a *Array) CharsLengthNum() float64 {
+	if a == nil {
+		return 0
+	}
+	if a.chars != nil {
+		return float64(len(a.chars))
+	}
+	return float64(len(a.JoinString(Literal("")).units))
+}
+
+// PushNum appends a numeric value directly, returning the assigned value.
+func (a *Array) PushNum(value float64) float64 {
+	if a == nil {
+		return value
+	}
+	a.materializeChars()
+	if len(a.items) == a.length && a.sparse == nil {
+		a.items = append(a.items, Number(value))
+		a.length = len(a.items)
+		return value
+	}
+	Set(ArrayValue(a), Number(float64(a.length)), Number(value))
+	return value
+}
+
+func (a *Array) GetNumFloat(index float64) float64 {
+	if a == nil {
+		return 0
+	}
+	if index >= 0 && index == math.Trunc(index) && index <= float64(^uint(0)>>1) &&
+		int(index) < len(a.items) && a.sparse == nil && a.chars == nil {
+		v := a.items[int(index)]
+		if v.kind == KindNumber {
+			return v.num
+		}
+		return Num(v)
+	}
+	if i, ok := numericIndex(index); ok {
+		v := a.Get(i)
+		if v.kind == KindNumber {
+			return v.num
+		}
+		return Num(v)
+	}
+	return Num(Get(ArrayValue(a), Number(index)))
+}
+
+func (a *Array) SetNumFloat(index, value float64) float64 {
+	if a == nil {
+		return value
+	}
+	if index >= 0 && index == math.Trunc(index) && index <= float64(^uint(0)>>1) &&
+		int(index) < len(a.items) && a.sparse == nil && a.chars == nil {
+		a.items[int(index)] = Number(value)
+		return value
+	}
+	if i, ok := numericIndex(index); ok {
+		a.Set(i, Number(value))
+		return value
+	}
+	Set(ArrayValue(a), Number(index), Number(value))
+	return value
+}
+
+func (a *Array) SetNum(index float64, value Value) Value {
+	if a == nil {
+		return value
+	}
+	if i, ok := numericIndex(index); ok {
+		a.Set(i, value)
+		return value
+	}
+	return Set(ArrayValue(a), Number(index), value)
 }
 
 // Get returns target[key]. Missing properties and out-of-range indices read as
@@ -147,6 +303,7 @@ func (o *Object) Get(key Value) Value {
 	if o == nil {
 		return Undefined
 	}
+	o.syncSlots()
 	v, _ := findProp(o.props, propertyKey(key))
 	return v
 }
@@ -154,7 +311,16 @@ func (o *Object) Get(key Value) Value {
 // Set assigns an own property, preserving the insertion position on updates.
 func (o *Object) Set(key Value, value Value) Value {
 	if o != nil {
-		setProp(&o.props, propertyKey(key), value)
+		k := propertyKey(key)
+		for i, slotKey := range o.slotKeys {
+			if slotKey == k && i < len(o.numbers) {
+				o.numbers[i] = Num(value)
+				if i < len(o.dirty) {
+					o.dirty[i] = false
+				}
+			}
+		}
+		setProp(&o.props, k, value)
 	}
 	return value
 }
@@ -164,7 +330,16 @@ func (o *Object) Delete(key Value) bool {
 	if o == nil {
 		return true
 	}
-	return deleteProp(&o.props, propertyKey(key))
+	k := propertyKey(key)
+	for i, slotKey := range o.slotKeys {
+		if slotKey == k {
+			o.slotKeys[i] = ""
+			if i < len(o.dirty) {
+				o.dirty[i] = false
+			}
+		}
+	}
+	return deleteProp(&o.props, k)
 }
 
 // Keys returns own enumerable keys in JavaScript property order.
@@ -172,6 +347,7 @@ func (o *Object) Keys() []Value {
 	if o == nil {
 		return nil
 	}
+	o.syncSlots()
 	keys := make([]Value, 0, len(o.props))
 	for _, p := range orderedProps(o.props) {
 		keys = append(keys, String(p.key))
@@ -184,6 +360,7 @@ func (o *Object) Len() int {
 	if o == nil {
 		return 0
 	}
+	o.syncSlots()
 	return len(o.props)
 }
 
@@ -231,10 +408,13 @@ func (a *Array) Get(i int) Value {
 	if a == nil || i < 0 || i >= a.length {
 		return Undefined
 	}
-	if v, ok := a.elems[i]; ok {
-		return v
+	if a.chars != nil && i >= 0 && i < len(a.chars) {
+		return CharString(a.chars[i])
 	}
-	return Undefined
+	if i < len(a.items) {
+		return a.items[i]
+	}
+	return a.sparse[i]
 }
 
 // Set writes the element at i, extending the array when needed. Assigning
@@ -244,10 +424,21 @@ func (a *Array) Set(i int, v Value) {
 		return
 	}
 	if v.IsUndefined() {
-		delete(a.elems, i)
+		a.Delete(i)
 		return
 	}
-	a.elems[i] = v
+	a.materializeChars()
+	if i < maxDenseArrayIndex {
+		if i >= len(a.items) {
+			a.items = append(a.items, make([]Value, i+1-len(a.items))...)
+		}
+		a.items[i] = v
+	} else {
+		if a.sparse == nil {
+			a.sparse = make(map[int]Value)
+		}
+		a.sparse[i] = v
+	}
 	if i >= a.length {
 		a.length = i + 1
 	}
@@ -258,8 +449,14 @@ func (a *Array) Has(i int) bool {
 	if a == nil || i < 0 || i >= a.length {
 		return false
 	}
-	_, ok := a.elems[i]
-	return ok
+	if a.chars != nil {
+		return i >= 0 && i < len(a.chars)
+	}
+	if i < len(a.items) {
+		return !a.items[i].IsUndefined()
+	}
+	v, ok := a.sparse[i]
+	return ok && !v.IsUndefined()
 }
 
 // Delete removes the element at i, leaving a hole without changing length.
@@ -267,9 +464,15 @@ func (a *Array) Delete(i int) bool {
 	if a == nil || i < 0 || i >= a.length {
 		return false
 	}
-	_, ok := a.elems[i]
-	delete(a.elems, i)
-	return ok
+	a.materializeChars()
+	if i < len(a.items) {
+		v := a.items[i]
+		a.items[i] = Value{}
+		return !v.IsUndefined()
+	}
+	v, ok := a.sparse[i]
+	delete(a.sparse, i)
+	return ok && !v.IsUndefined()
 }
 
 // SetLength changes the array length, dropping elements at or beyond n.
@@ -280,9 +483,18 @@ func (a *Array) SetLength(n int) {
 	if n < 0 || n > 4294967295 {
 		Throw(RangeError("Invalid array length"))
 	}
-	for i := range a.elems {
+	if a.chars != nil && n != len(a.chars) {
+		a.materializeChars()
+	}
+	if n < len(a.items) {
+		for i := n; i < len(a.items); i++ {
+			a.items[i] = Value{}
+		}
+		a.items = a.items[:n]
+	}
+	for i := range a.sparse {
 		if i >= n {
-			delete(a.elems, i)
+			delete(a.sparse, i)
 		}
 	}
 	a.length = n
@@ -306,8 +518,8 @@ func (a *Array) Pop() Value {
 	}
 	i := a.length - 1
 	v := a.Get(i)
-	delete(a.elems, i)
-	a.length = i
+	a.Delete(i)
+	a.SetLength(i)
 	return v
 }
 
@@ -316,9 +528,9 @@ func (a *Array) Keys() []Value {
 	if a == nil {
 		return nil
 	}
-	keys := make([]Value, 0, len(a.elems))
+	keys := make([]Value, 0, min(a.length, len(a.items)+len(a.sparse)))
 	for i := 0; i < a.length; i++ {
-		if _, ok := a.elems[i]; ok {
+		if a.Has(i) {
 			keys = append(keys, Number(float64(i)))
 		}
 	}
@@ -377,6 +589,16 @@ func arrayIndex(s string) (int, bool) {
 }
 
 func orderedProps(props []property) []property {
+	hasNumeric := false
+	for _, p := range props {
+		if _, ok := arrayIndex(p.key); ok {
+			hasNumeric = true
+			break
+		}
+	}
+	if !hasNumeric {
+		return props
+	}
 	type indexed struct {
 		index int
 		prop  property
@@ -402,9 +624,31 @@ func getMember(v Value, key string) (Value, bool) {
 	switch v.kind {
 	case KindString:
 		return getStringMember(v.units, key)
+	case KindFastChain:
+		ensurePromiseMethods()
+		switch key {
+		case "then":
+			return promiseThenMethod, true
+		case "catch":
+			return promiseCatchMethod, true
+		case "finally":
+			return promiseFinallyMethod, true
+		}
 	case KindObject:
+		v.object.syncSlots()
 		if p, ok := findProp(v.object.props, key); ok {
 			return p, true
+		}
+		if v.object.isPromise {
+			ensurePromiseMethods()
+			switch key {
+			case "then":
+				return promiseThenMethod, true
+			case "catch":
+				return promiseCatchMethod, true
+			case "finally":
+				return promiseFinallyMethod, true
+			}
 		}
 		if p, ok := v.object.hiddenMember(key); ok {
 			return p, true

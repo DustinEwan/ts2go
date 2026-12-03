@@ -24,7 +24,14 @@ func CallValueOn(fn Value, this Value, args ...Value) Value {
 	return fn.function.call(this, args...)
 }
 
-// CallMethod reads a method from target and calls it with target as this.
+// CallValueOn2 calls fn with this and exactly two arguments.
+func CallValueOn2(fn, this, first, second Value) Value {
+	if fn.kind != KindFunction || fn.function == nil || fn.function.call == nil {
+		Throw(TypeError("value is not a function"))
+	}
+	return fn.function.call(this, first, second)
+}
+
 func CallMethod(target Value, name string, args ...Value) Value {
 	m, ok := getMember(target, name)
 	if !ok || m.kind != KindFunction {
