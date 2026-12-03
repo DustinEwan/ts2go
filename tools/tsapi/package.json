@@ -1,0 +1,10 @@
+{
+  "name": "ts2go-tsapi",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Build-time TypeScript compiler API bridge for ts2go",
+  "type": "commonjs",
+  "dependencies": {
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,10 @@
+add: 12
+loose: true
+shift: 2147483647
+mod: -1
+zero: Infinity
+obj: {"1":"a","2":"b"}
+ternary: yes
+and: 0
+isArray: true
+abs: 3

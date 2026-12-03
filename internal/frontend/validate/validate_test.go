@@ -1,0 +1,156 @@
+package validate_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	frontendast "github.com/dusti/ts2go/internal/frontend/ast"
+	"github.com/dusti/ts2go/internal/frontend/tsapi"
+	"github.com/dusti/ts2go/internal/frontend/validate"
+	"github.com/dusti/ts2go/internal/source"
+)
+
+func snapshot(t *testing.T, src string) *frontendast.Snapshot {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "main.ts")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	client, err := tsapi.New()
+	if err != nil {
+		t.Skipf("tsapi unavailable: %v", err)
+	}
+	snap, err := client.Snapshot(context.Background(), []source.Input{{Path: "main.ts", Text: src}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap
+}
+
+func codes(r validate.Result) string {
+	var out []string
+	for _, d := range r.Diagnostics {
+		out = append(out, d.Code)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestValidUtilitiesSubset(t *testing.T) {
+	r := validate.Validate(snapshot(t, `
+declare function print(value: string): void;
+interface Point { x: number; y: number; }
+function add(a: number, b: number): number { return a + b; }
+const p: Point = { x: 1, y: 2 };
+print(String(add(p.x, p.y)));
+`), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("unexpected diagnostics: %s", r.Diagnostics.Render(nil))
+	}
+	if _, ok := r.Declarations[""]; ok {
+		t.Fatal("unexpected empty symbol")
+	}
+}
+
+func TestNamespaceMembersFailClosed(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		code string
+	}{
+		{"Array.prototype read", "const x = Array.prototype;", "TSG3002"},
+		{"Array.prototype call", "const x = Array.prototype();", "TSG3002"},
+		{"Math.nonexistent read", "const x = Math.nonexistent;", "TSG3002"},
+		{"Math.nonexistent call", "const x = Math.nonexistent(1);", "TSG3002"},
+		{"JSON.parseExtra read", "const x = JSON.parseExtra;", "TSG3002"},
+		{"JSON.parseExtra call", "const x = JSON.parseExtra('{}');", "TSG3002"},
+		{"String.prototype", "const x = String.prototype;", "TSG3002"},
+		{"Promise.prototype", "const x = Promise.prototype;", "TSG3002"},
+		{"console.table", "console.table(1);", "TSG3002"},
+		{"Number.MAX_SAFE_INTEGER", "const x = Number.MAX_SAFE_INTEGER;", "TSG3002"},
+		{"constructor", "const x = JSON.constructor;", "TSG3002"},
+		{"__proto__", "const x = Math.__proto__;", "TSG3002"},
+		{"computed unsafe member", "const o: any = {}; const x = o['__proto__'];", "TSG3002"},
+		{"computed namespace read", "const x = Math['PI'];", "TSG1001"},
+		{"computed namespace call", "const x = JSON['parse']('{}');", "TSG1001"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := validate.Validate(snapshot(t, tt.src), "main.ts")
+			if !strings.Contains(codes(r), tt.code) {
+				t.Fatalf("want %s, got %s: %s", tt.code, codes(r), r.Diagnostics.Render(nil))
+			}
+		})
+	}
+}
+
+func TestSupportedMemberReads(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+	}{
+		{"Math.PI", "const x: number = Math.PI;"},
+		{"Math constants", `const a: number = Math.E;
+const b: number = Math.LN10;
+const c: number = Math.LN2;
+const d: number = Math.LOG10E;
+const e: number = Math.LOG2E;
+const f: number = Math.SQRT1_2;
+const g: number = Math.SQRT2;`},
+		{"Math methods", "const x: number = Math.sqrt(4) + Math.abs(-1);"},
+		{"JSON.stringify", "const x: string = JSON.stringify({ a: 1 });"},
+		{"JSON.parse", "const x = JSON.parse('{}');"},
+		{"JSON.parse with reviver", "const x = JSON.parse('{\"a\":1}', (key: string, value: any) => value);"},
+		{"String.raw call", "const x = String.raw({ raw: ['a', 'b'] }, 1);"},
+		{"Array.isArray", "const x: boolean = Array.isArray([1]);"},
+		{"String statics", "const a: string = String.fromCharCode(65); const b = String.raw;"},
+		{"console methods", `console.log('a'); console.error('b'); console.warn('c'); console.info('d');`},
+		{"Promise.resolve", "const p = Promise.resolve(1);"},
+		{"Promise.reject", "const p = Promise.reject(1);"},
+		{"then on arbitrary values", "function f(p: any): any { return p.then((x: any) => x); }"},
+		{"Promise chain", `Promise.resolve(1).then((x: number) => x + 1);`},
+		{"user member reads", `const o: any = { a: 1 };
+const k = 'a';
+const x = o[k];
+const y = o.a;`},
+		{"this and literals", `class C { v: number = 1; get(): number { return this.v; } }
+const s = 'hi';
+const a = [1, 2];
+const x = s.length + a[0];`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := validate.Validate(snapshot(t, tt.src), "main.ts")
+			got := codes(r)
+			if strings.Contains(got, "TSG1001") || strings.Contains(got, "TSG3001") || strings.Contains(got, "TSG3002") {
+				t.Fatalf("unexpected diagnostics: %s: %s", got, r.Diagnostics.Render(nil))
+			}
+		})
+	}
+}
+
+func TestUnsupportedFeaturesFailClosed(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		code string
+	}{
+		{"async", "async function f(): Promise<void> {}", "TSG4001"},
+		{"eval", "const x = eval(\"1\");", "TSG3001"},
+		{"destructuring", "const { a } = { a: 1 };", "TSG1001"},
+		{"dynamic import", "import(\"x\");", "TSG1001"},
+		{"JSON.parse non-function reviver", "const x = JSON.parse('{}', 1);", "TSG0001"},
+		{"JSON.parse extra argument", "const x = JSON.parse('{}', (key: string, value: any) => value, 3);", "TSG0001"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := validate.Validate(snapshot(t, tt.src), "main.ts")
+			if !strings.Contains(codes(r), tt.code) {
+				t.Fatalf("want %s, got %s: %s", tt.code, codes(r), r.Diagnostics.Render(nil))
+			}
+		})
+	}
+}

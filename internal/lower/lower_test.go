@@ -1,0 +1,37 @@
+package lower_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/dusti/ts2go/internal/frontend/tsapi"
+	"github.com/dusti/ts2go/internal/hir"
+	"github.com/dusti/ts2go/internal/lower"
+	"github.com/dusti/ts2go/internal/source"
+)
+
+func TestLowerIsDeterministic(t *testing.T) {
+	client, err := tsapi.New()
+	if err != nil {
+		t.Skipf("tsapi unavailable: %v", err)
+	}
+	snap, err := client.Snapshot(context.Background(), []source.Input{{Path: "main.ts", Text: "function f(a: number): number { return a + 1; } f(2);"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := hir.Build(snap, "main.ts")
+	first := lower.Lower(p)
+	second := lower.Lower(p)
+	if len(first.Names) != len(second.Names) {
+		t.Fatal("name counts differ")
+	}
+	for k, v := range first.Names {
+		if second.Names[k] != v {
+			t.Fatalf("non-deterministic name for %s: %q vs %q", k, v, second.Names[k])
+		}
+	}
+	op, ok := first.Op(hir.JSAdd)
+	if !ok || op != "Add" {
+		t.Fatalf("JS.Add must lower to runtime Add, got %q, %v", op, ok)
+	}
+}

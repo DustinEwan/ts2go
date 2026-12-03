@@ -1,0 +1,5 @@
+node_modules/
+build/
+examples/*/build/
+.ts2go/
+.DS_Store

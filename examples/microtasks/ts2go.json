@@ -1,0 +1,6 @@
+{
+  "entry": "main.ts",
+  "outDir": "build",
+  "module": "example.com/ts2go/microtasks",
+  "strict": true
+}
