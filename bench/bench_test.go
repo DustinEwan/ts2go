@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io/fs"
 	"math"
@@ -693,22 +694,17 @@ func BenchmarkHotGoScaled(b *testing.B) {
 }
 
 func writeReport() {
-	reportPath := filepath.Join(workDir, "report.json")
-	// A parity-only or test-only invocation should not discard the last full
-	// benchmark report. Preserve sections that this invocation did not produce.
-	if len(measurements) == 0 || len(parityRecords) == 0 {
-		if data, err := os.ReadFile(reportPath); err == nil {
-			var previous Report
-			if json.Unmarshal(data, &previous) == nil && previous.Iterations == iterations {
-				if len(measurements) == 0 {
-					measurements = append(measurements, previous.Measurements...)
-				}
-				if len(parityRecords) == 0 {
-					parityRecords = append(parityRecords, previous.Parity...)
-				}
-			}
+	if len(measurements) == 0 {
+		return
+	}
+	// A single-pass benchmark run (for example the standard verification
+	// command) is too noisy to replace the full multi-sample report.
+	if os.Getenv("TS2GO_WRITE_REPORT") == "" {
+		if count := flag.Lookup("test.count"); count != nil && count.Value.String() == "1" {
+			return
 		}
 	}
+	reportPath := filepath.Join(workDir, "report.json")
 	report := Report{
 		NodeVersion:  nodeVersion,
 		PinnedNode:   node.Pinned(),

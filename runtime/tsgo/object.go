@@ -161,9 +161,9 @@ func (a *Array) GetNumFloat(index float64) float64 {
 	if a == nil {
 		return 0
 	}
-	if index >= 0 && index == math.Trunc(index) && index <= float64(^uint(0)>>1) &&
-		int(index) < len(a.items) && a.sparse == nil && a.chars == nil {
-		v := a.items[int(index)]
+	i := int(index)
+	if i >= 0 && float64(i) == index && i < len(a.items) && a.sparse == nil && a.chars == nil {
+		v := a.items[i]
 		if v.kind == KindNumber {
 			return v.num
 		}
@@ -183,9 +183,9 @@ func (a *Array) SetNumFloat(index, value float64) float64 {
 	if a == nil {
 		return value
 	}
-	if index >= 0 && index == math.Trunc(index) && index <= float64(^uint(0)>>1) &&
-		int(index) < len(a.items) && a.sparse == nil && a.chars == nil {
-		a.items[int(index)] = Number(value)
+	i := int(index)
+	if i >= 0 && float64(i) == index && i < len(a.items) && a.sparse == nil && a.chars == nil {
+		a.items[i] = Number(value)
 		return value
 	}
 	if i, ok := numericIndex(index); ok {
