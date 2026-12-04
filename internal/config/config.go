@@ -20,6 +20,10 @@ type Config struct {
 	Module          string         `json:"module,omitempty"`
 	Strict          bool           `json:"strict"`
 	CompilerOptions map[string]any `json:"compilerOptions,omitempty"`
+	Library         bool           `json:"library,omitempty"`
+	Package         string         `json:"package,omitempty"`
+	HostImport      string         `json:"hostImport,omitempty"`
+	HostPackage     string         `json:"hostPackage,omitempty"`
 	Root            string         `json:"-"`
 }
 

@@ -6,11 +6,16 @@ import "github.com/dusti/ts2go/internal/hir"
 // Program is a lowered HIR program with deterministic Go identifiers and an
 // explicit map of JS operations to runtime functions.
 type Program struct {
-	HIR        *hir.Program
-	Entry      string
-	Names      map[string]string
-	RuntimeOps map[string]string
-	AsyncEntry bool
+	HIR         *hir.Program
+	Entry       string
+	Names       map[string]string
+	RuntimeOps  map[string]string
+	Library     bool
+	Package     string
+	HostImport  string
+	HostPackage string
+	SourceHash  string
+	AsyncEntry  bool
 }
 
 func (p *Program) Name(symbol, fallback string) string {

@@ -48,8 +48,23 @@ var runtimeOps = map[string]string{
 	hir.JSTypeOf:        "TypeOf",
 }
 
+// LowerOptions configures library-mode emission metadata.
+type LowerOptions struct {
+	Library     bool
+	Package     string
+	HostImport  string
+	HostPackage string
+	SourceHash  string
+}
+
 // Lower assigns stable Go identifiers and explicit runtime operations.
 func Lower(p *hir.Program) *mir.Program {
+	return LowerWithOptions(p, LowerOptions{})
+}
+
+// LowerWithOptions lowers HIR and carries library-mode metadata into MIR.
+func LowerWithOptions(p *hir.Program, opts LowerOptions) *mir.Program {
+
 	names := make(map[string]string)
 	used := make(map[string]bool)
 	ids := make([]string, 0, len(p.Symbols))
@@ -77,11 +92,16 @@ func Lower(p *hir.Program) *mir.Program {
 		ops[k] = v
 	}
 	return &mir.Program{
-		HIR:        p,
-		Entry:      p.Entry,
-		Names:      names,
-		RuntimeOps: ops,
-		AsyncEntry: hasTopLevelAwait(p),
+		HIR:         p,
+		Entry:       p.Entry,
+		Names:       names,
+		RuntimeOps:  ops,
+		Library:     opts.Library,
+		Package:     opts.Package,
+		HostImport:  opts.HostImport,
+		HostPackage: opts.HostPackage,
+		SourceHash:  opts.SourceHash,
+		AsyncEntry:  hasTopLevelAwait(p),
 	}
 }
 

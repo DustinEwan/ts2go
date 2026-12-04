@@ -3,6 +3,8 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -31,11 +33,15 @@ const pinnedTypeScript = "5.9.3"
 const compilerVersion = "1"
 
 type options struct {
-	out       string
-	module    string
-	entry     string
-	json      bool
-	sourcemap bool
+	out         string
+	module      string
+	entry       string
+	json        bool
+	sourcemap   bool
+	library     bool
+	libPackage  string
+	hostImport  string
+	hostPackage string
 }
 
 type compiled struct {
@@ -64,6 +70,9 @@ func Run(args []string) int {
 		return 0
 	case "check":
 		return runCheck(args[1:])
+
+	case "library":
+		return runLibrary(args[1:])
 	case "build":
 		return runBuild(args[1:], false)
 	case "run":
@@ -79,8 +88,10 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   ts2go check [path] [--entry file] [--json]
   ts2go build [path] [-o outDir] [-m module] [--entry file] [--sourcemap]
+  ts2go library [path] [-o outDir] [-m module] [--package name] [--host-import path] [--host-package name] [--entry file]
   ts2go run [path] [-o outDir] [-m module] [--sourcemap] [-- args...]
   ts2go explain TSG####`)
+
 }
 
 func newFlags(name string) (*flag.FlagSet, *options) {
@@ -94,6 +105,10 @@ func newFlags(name string) (*flag.FlagSet, *options) {
 	fs.StringVar(&opts.entry, "entry", "", "entry TypeScript file")
 	fs.BoolVar(&opts.json, "json", false, "emit JSON diagnostics")
 	fs.BoolVar(&opts.sourcemap, "sourcemap", false, "write a JSON source-map side-car")
+	fs.BoolVar(&opts.library, "library", false, "emit an importable Go package instead of a main program")
+	fs.StringVar(&opts.libPackage, "package", "", "generated Go package name for library mode")
+	fs.StringVar(&opts.hostImport, "host-import", "", "Go import path of the host-call implementation")
+	fs.StringVar(&opts.hostPackage, "host-package", "", "Go package name of the host-call implementation")
 	return fs, opts
 }
 
@@ -113,7 +128,8 @@ func parsePath(fs *flag.FlagSet, args []string) (string, []string, error) {
 
 func splitArgs(args []string) ([]string, []string) {
 	var flags, positional []string
-	boolFlags := map[string]bool{"json": true, "sourcemap": true, "h": true, "help": true}
+	boolFlags := map[string]bool{"json": true, "sourcemap": true, "library": true, "h": true, "help": true}
+
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -149,8 +165,17 @@ func loadConfig(path string, opts *options) (config.Config, error) {
 	if opts.module != "" {
 		cfg.Module = opts.module
 	}
-	if opts.entry != "" {
-		cfg.Entry = opts.entry
+	if opts.library {
+		cfg.Library = true
+	}
+	if opts.libPackage != "" {
+		cfg.Package = opts.libPackage
+	}
+	if opts.hostImport != "" {
+		cfg.HostImport = opts.hostImport
+	}
+	if opts.hostPackage != "" {
+		cfg.HostPackage = opts.hostPackage
 	}
 	return cfg, nil
 }
@@ -238,6 +263,48 @@ func runCheck(args []string) int {
 	}
 	return report(c, opts.json)
 }
+func runLibrary(args []string) int {
+	fs, opts := newFlags("library")
+	path, _, err := parsePath(fs, args)
+	if err != nil {
+		return 2
+	}
+	c, err := compile(path, opts)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if code := report(c, false); code != 0 {
+		return code
+	}
+	hash := sourceHash(c.inputs)
+	lowered := lower.LowerWithOptions(c.program, lower.LowerOptions{
+		Library:     true,
+		Package:     c.cfg.Package,
+		HostImport:  c.cfg.HostImport,
+		HostPackage: c.cfg.HostPackage,
+		SourceHash:  hash,
+	})
+	generated, _, err := golang.EmitWithMap(lowered)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	outDir := c.cfg.OutDir
+	if !filepath.IsAbs(outDir) {
+		outDir = filepath.Join(c.cfg.Root, outDir)
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "generated.go"), generated, 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Fprintln(os.Stderr, "generated", filepath.Join(outDir, "generated.go"), "hash", hash)
+	return 0
+}
 
 func runBuild(args []string, execute bool) int {
 	fs, opts := newFlags("build")
@@ -321,6 +388,14 @@ func runBuild(args []string, execute bool) int {
 		return 1
 	}
 	return 0
+}
+
+func sourceHash(inputs []source.Input) string {
+	h := sha256.New()
+	for _, in := range inputs {
+		fmt.Fprintf(h, "%s\x00%s\x00", filepath.ToSlash(in.Path), in.Text)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func moduleRoot() (string, error) {

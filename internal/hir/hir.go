@@ -86,6 +86,7 @@ type Expr struct {
 	Name     string
 	Operator string
 	Async    bool
+	HostCall string
 
 	Left      *Expr
 	Right     *Expr

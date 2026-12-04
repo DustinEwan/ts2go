@@ -51,6 +51,8 @@ type walker struct {
 	awaitStack []bool
 }
 
+var hostCallPrefix = "__ts2goHost_"
+
 var ambientAllowed = map[string]bool{
 	"print": true, "console": true, "String": true, "Number": true, "Boolean": true,
 	"queueMicrotask": true,
@@ -250,7 +252,7 @@ func (w *walker) statement(n *frontendast.Node) {
 				return
 			}
 			name := nodeName(declarationName(n))
-			if !ambientAllowed[name] {
+			if !ambientAllowed[name] && !strings.HasPrefix(name, hostCallPrefix) {
 				w.fail("TSG1003", n, "ambient declaration %q is not whitelisted", name)
 				return
 			}

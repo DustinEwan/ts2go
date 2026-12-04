@@ -166,6 +166,9 @@ func (b *Builder) expr(n *ast.Node) *Expr {
 		}
 	case "Call":
 		e = &Expr{Kind: ExprCall, Callee: b.expr(n.Callee)}
+		if n.Callee != nil && n.Callee.Kind == "Identifier" && strings.HasPrefix(n.Callee.Text, "__ts2goHost_") {
+			e.HostCall = strings.TrimPrefix(n.Callee.Text, "__ts2goHost_")
+		}
 		for _, arg := range n.Arguments {
 			e.Args = append(e.Args, b.expr(arg))
 		}
