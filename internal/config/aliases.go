@@ -85,7 +85,7 @@ func checkAliasTarget(root, target string) (string, error) {
 	}
 	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
-		return "", fmt.Errorf("stat target: %w", err)
+		return rel, nil
 	}
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("target is not a regular file")

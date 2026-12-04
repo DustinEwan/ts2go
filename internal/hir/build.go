@@ -79,6 +79,15 @@ func nodeName(n *ast.Node) string {
 	}
 	return ""
 }
+func declaredType(n *ast.Node) string {
+	if n == nil {
+		return ""
+	}
+	if n.Type != "" {
+		return n.Type
+	}
+	return n.TypeText
+}
 
 func declarationName(n *ast.Node) *ast.Node {
 	if n == nil {
@@ -244,7 +253,7 @@ func (b *Builder) params(nodes []*ast.Node) []*Param {
 		out = append(out, &Param{
 			Name:     nodeName(declarationName(n)),
 			Symbol:   symbolOf(declarationName(n)),
-			Type:     n.Type,
+			Type:     declaredType(n),
 			Optional: n.Optional,
 			Rest:     n.Rest,
 			Init:     b.expr(n.Initializer),
@@ -287,7 +296,7 @@ func (b *Builder) statement(n *ast.Node) *Stmt {
 					Kind:     DeclVariable,
 					Name:     nodeName(declarationName(d)),
 					Symbol:   symbolOf(declarationName(d)),
-					Type:     d.Type,
+					Type:     declaredType(d),
 					Init:     b.expr(d.Initializer),
 					Span:     d.Span(),
 					Exported: n.HasModifier("ExportKeyword") || n.HasModifier("DefaultKeyword"),
@@ -308,7 +317,7 @@ func (b *Builder) statement(n *ast.Node) *Stmt {
 			Kind:     kind,
 			Name:     nodeName(declarationName(n)),
 			Symbol:   symbolOf(declarationName(n)),
-			Type:     n.Type,
+			Type:     declaredType(n),
 			Async:    n.HasModifier("AsyncKeyword"),
 			Params:   b.params(n.Parameters),
 			Body:     b.block(n.Body),

@@ -12,21 +12,121 @@ import (
 	"github.com/dusti/ts2go/internal/source"
 )
 
+// HostCallContext names the contexts in which a declared host function may be
+// called. The empty set means every context is allowed; a declaration may list
+// any combination of the values below.
+const (
+	HostContextAny        = ""
+	HostContextSync       = "sync"
+	HostContextAsync      = "async"
+	HostContextCallback   = "callback"
+	HostContextBackground = "background"
+)
+
+// HostCallbackOwnership describes who owns a callback passed to the host.
+// Caller-owned callbacks (the only supported mode) may be invoked while the
+// initiating call is active but must not be retained by the host afterwards.
+const (
+	HostCallbackCallerOwned = "caller"
+	HostCallbackTransferred = "transferred"
+)
+
+// HostCancellation describes how a host call reacts to cancellation. "none"
+// calls never observe a cancellation token; "token" calls accept a token as
+// their last parameter and stop promptly when it is cancelled. "await" calls
+// return a promise that settles promptly on cancellation.
+const (
+	HostCancellationNone  = "none"
+	HostCancellationToken = "token"
+	HostCancellationAwait = "await"
+)
+
+// HostDeclaration documents one entry of the generic host-call contract.
+//
+// TypeScript declaration shape:
+//
+//	declare function __ts2goHost_send(value: string, kind: string): void;
+//
+// Parameters and return type must be scalar (number, string, boolean, void,
+// any, unknown, undefined, null), a cancellation token, or a callback of the
+// form "(value: number) => void" / "() => void". A callback is passed as a
+// tsgo.Value wrapping func(tsgo.Value) tsgo.Value; the caller owns it. The
+// host must not return or retain callbacks, and may invoke them only until the
+// initiating call completes. Cancellation is declared by Cancellation:
+// "token" adds a final token parameter to the TS signature, while "await"
+// requires a Promise<T> return type and an async call context.
+//
+// Go call shape (alias is the stable import alias derived from HostPackage):
+//
+//	alias.Send(args ...tsgo.Value) tsgo.Value
+//
+// Every host call is a direct call on that alias. Consumers provide a package
+// exporting TS2GO_HOST_ABI_VERSION with the fingerprint of their ABI string;
+// generated code asserts equality at compile time. Contexts restricts where
+// the declaration may be used: sync, async, callback, background.
+type HostDeclaration struct {
+	TS            string   `json:"ts,omitempty"`
+	Go            string   `json:"go,omitempty"`
+	Params        []string `json:"params,omitempty"`
+	Return        string   `json:"return,omitempty"`
+	CallbackOwner string   `json:"callbackOwner,omitempty"`
+	Cancellation  string   `json:"cancellation,omitempty"`
+	Contexts      []string `json:"contexts,omitempty"`
+}
+
+// NormalizeHostDeclarations applies schema defaults (caller-owned callbacks,
+// no cancellation, all contexts) and returns entries sorted by name. It does
+// not rewrite signatures; the frontend owns TS signature parsing.
+func NormalizeHostDeclarations(decls map[string]HostDeclaration) []HostDeclaration {
+	names := make([]string, 0, len(decls))
+	for name := range decls {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]HostDeclaration, 0, len(names))
+	for _, name := range names {
+		d := decls[name]
+		d.CallbackOwner = normalizeChoice(d.CallbackOwner, HostCallbackCallerOwned)
+		d.Cancellation = normalizeChoice(d.Cancellation, HostCancellationNone)
+		if len(d.Contexts) == 0 {
+			d.Contexts = []string{HostContextAny}
+		} else {
+			d.Contexts = append([]string(nil), d.Contexts...)
+			sort.Strings(d.Contexts)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func normalizeChoice(value, fallback string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
 type Config struct {
-	Entry              string            `json:"entry,omitempty"`
-	Include            []string          `json:"include,omitempty"`
-	Exclude            []string          `json:"exclude,omitempty"`
-	OutDir             string            `json:"outDir,omitempty"`
-	Module             string            `json:"module,omitempty"`
-	Strict             bool              `json:"strict"`
-	CompilerOptions    map[string]any    `json:"compilerOptions,omitempty"`
-	Library            bool              `json:"library,omitempty"`
-	Package            string            `json:"package,omitempty"`
-	HostImport         string            `json:"hostImport,omitempty"`
-	HostPackage        string            `json:"hostPackage,omitempty"`
-	HostABI            string            `json:"hostABI,omitempty"`
-	ModuleAliases      map[string]string `json:"moduleAliases,omitempty"`
-	AutoPackageAliases bool              `json:"autoPackageAliases,omitempty"`
+	Entry              string                    `json:"entry,omitempty"`
+	Include            []string                  `json:"include,omitempty"`
+	Exclude            []string                  `json:"exclude,omitempty"`
+	OutDir             string                    `json:"outDir,omitempty"`
+	Module             string                    `json:"module,omitempty"`
+	Strict             bool                      `json:"strict"`
+	CompilerOptions    map[string]any            `json:"compilerOptions,omitempty"`
+	Library            bool                      `json:"library,omitempty"`
+	Package            string                    `json:"package,omitempty"`
+	HostImport         string                    `json:"hostImport,omitempty"`
+	HostPackage        string                    `json:"hostPackage,omitempty"`
+	HostABI            string                    `json:"hostABI,omitempty"`
+	ModuleAliases      map[string]string         `json:"moduleAliases,omitempty"`
+	AutoPackageAliases bool                      `json:"autoPackageAliases,omitempty"`
+	DependencyLocks    map[string]DependencyLock `json:"dependencyLocks,omitempty"`
+	// HostDeclarations documents the ambient host-call contract for this
+	// configuration. It never changes generated call names; validation uses it
+	// to report malformed or disallowed declarations with stable TSG codes.
+	HostDeclarations map[string]HostDeclaration `json:"hostDeclarations,omitempty"`
 
 	Root string `json:"-"`
 }

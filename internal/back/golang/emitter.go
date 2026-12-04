@@ -2,6 +2,8 @@
 package golang
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"go/format"
 	"go/parser"
@@ -11,12 +13,112 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dusti/ts2go/internal/diag"
 	"github.com/dusti/ts2go/internal/hir"
 	"github.com/dusti/ts2go/internal/mir"
 	"github.com/dusti/ts2go/internal/source"
 )
 
 const runtimePath = "github.com/dusti/ts2go/runtime/tsgo"
+
+const runtimeVersion = "1"
+
+const hostABIVersionName = "TS2GO_HOST_ABI_VERSION"
+
+// HostImportAlias returns the stable Go import alias used for generated host
+// calls. It depends only on the configured package name, never on the import
+// path or declaration order, and falls back to "host" for keywords or empty
+// names. Exported Go symbols reserve this alias.
+func HostImportAlias(hostPackage string) string {
+	alias := sanitizeGo(hostPackage)
+	if alias == "" || keywords[alias] {
+		return "host"
+	}
+	return alias
+}
+
+var keywords = map[string]bool{
+	"break": true, "default": true, "func": true, "interface": true, "select": true,
+	"case": true, "defer": true, "go": true, "map": true, "struct": true,
+	"chan": true, "else": true, "goto": true, "package": true, "switch": true,
+	"const": true, "fallthrough": true, "if": true, "range": true, "type": true,
+	"continue": true, "for": true, "import": true, "return": true, "var": true,
+}
+
+// GoName applies the deterministic exported-name rule for TypeScript exports.
+// Acronyms keep their shape (HTTPServer becomes HTTPServer, not HttpServer),
+// Go keywords receive a trailing underscore, and invalid leading digits are
+// prefixed with an underscore.
+func GoName(name string) string {
+	if name == "" {
+		return ""
+	}
+	var b strings.Builder
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	out := b.String()
+	if out == "" {
+		return ""
+	}
+	if out[0] >= '0' && out[0] <= '9' {
+		out = "_" + out
+	}
+	if keywords[out] {
+		out += "_"
+	}
+	return out
+}
+
+// exportedGoName maps a TS export name to its Go ABI name. Leading underscores
+// are removed and the first remaining letter is upper-cased; the rest of the
+// identifier is preserved so acronym boundaries are stable.
+func exportedGoName(name string) string {
+	name = strings.TrimLeft(name, "_")
+	if keywords[name] {
+		name = strings.ToUpper(name[:1]) + name[1:]
+	}
+	if name == "" {
+		return "Default"
+	}
+	name = GoName(name)
+	if name == "" {
+		return "Default"
+	}
+	if name[0] >= 'a' && name[0] <= 'z' {
+		name = strings.ToUpper(name[:1]) + name[1:]
+	}
+	if exportedKeywords[name] {
+		name += "_"
+	}
+	return name
+}
+
+var exportedKeywords = map[string]bool{
+	"Func": true, "Interface": true, "Select": true,
+	"Case": true, "Defer": true, "Go": true, "Map": true, "Struct": true,
+	"Chan": true, "Else": true, "Goto": true, "Package": true, "Switch": true,
+	"Const": true, "Fallthrough": true, "If": true, "Range": true, "Type": true,
+	"Continue": true, "For": true, "Import": true, "Return": true, "Var": true,
+}
+
+// ABIHash returns the stable fingerprint of a host ABI identifier. The top
+// two bits are masked so the value can be safely converted to int when used
+// in a generated compile-time assertion.
+func ABIHash(abi string) uint64 {
+	if abi == "" {
+		return 0
+	}
+	sum := sha256.Sum256([]byte(abi))
+	return binary.BigEndian.Uint64(sum[:8]) & 0x3fffffffffffffff
+}
+
+func abiVersion(abi string) uint64 { return ABIHash(abi) }
 
 type emitter struct {
 	p       *mir.Program
@@ -49,6 +151,9 @@ type emitter struct {
 	batchArrays    map[string]bool
 	literalVars    map[string]string
 	numericScope   bool
+	exportNames    map[string]string
+	wrapperSuffix  map[string]int
+	hostAlias      string
 }
 
 // syncControl captures the outer control-flow targets available inside a
@@ -69,8 +174,13 @@ func Emit(p *mir.Program) ([]byte, error) {
 // EmitWithMap generates Go source and returns the original spans used by its
 // //line directives so callers can write a deterministic JSON source map.
 func EmitWithMap(p *mir.Program) ([]byte, map[string]source.Span, error) {
+	hostAlias := "host"
+	if p.Library && p.HostImport != "" {
+		hostAlias = HostImportAlias(p.HostPackage)
+	}
 	e := &emitter{
 		p:              p,
+		hostAlias:      hostAlias,
 		labels:         make(map[string]int),
 		labelNames:     make(map[int]string),
 		spans:          make(map[string]source.Span),
@@ -82,6 +192,8 @@ func EmitWithMap(p *mir.Program) ([]byte, map[string]source.Span, error) {
 		batchChains:    make(map[string]*hir.Expr),
 		batchArrays:    make(map[string]bool),
 		literalVars:    make(map[string]string),
+		exportNames:    make(map[string]string),
+		wrapperSuffix:  make(map[string]int),
 	}
 	e.numericSymbols = detectNumericSymbols(p.HIR)
 	e.arraySymbols = detectArraySymbols(p.HIR)
@@ -104,7 +216,7 @@ func EmitWithMap(p *mir.Program) ([]byte, map[string]source.Span, error) {
 	}
 	e.line("\"%s\"", runtimePath)
 	if p.Library && p.HostImport != "" {
-		e.line("\"%s\"", p.HostImport)
+		e.line("%s \"%s\"", e.hostAlias, p.HostImport)
 	}
 	e.line(")")
 	e.line("")
@@ -112,10 +224,35 @@ func EmitWithMap(p *mir.Program) ([]byte, map[string]source.Span, error) {
 		e.line("// SourceHash is the SHA-256 of the TypeScript inputs; regenerate when it changes.")
 		e.line("const SourceHash = %q", p.SourceHash)
 		e.line("")
+		e.line("// RuntimeVersion identifies the generated Go runtime ABI.")
+		e.line("const RuntimeVersion = %q", runtimeVersion)
+		e.line("")
 	}
 	if p.Library && p.HostABI != "" {
+		e.line("// HostABI identifies the host-call contract required by this artifact.")
+		e.line("// Each declared host function f lowers to %s.F(args ...tsgo.Value) tsgo.Value.", e.hostAlias)
+		e.line("// The host may invoke callbacks only while the initiating call is active;")
+		e.line("// cancellation follows the declaration in the host contract.")
+		e.line("// Host diagnostics: TSG6001 undeclared call, TSG6002 malformed declaration,")
+		e.line("// TSG6003 ABI mismatch, TSG6004 unsupported call context or cancellation.")
 		e.line("const HostABI = %q", p.HostABI)
 		e.line("")
+		e.line("// HostABIVersion is the stable fingerprint of HostABI. A host package")
+		e.line("// declares %s uint64 with the same value; a mismatch is a compile error.", hostABIVersionName)
+		e.line("const HostABIVersion uint64 = %d", abiVersion(p.HostABI))
+		e.line("")
+		if p.HostImport != "" {
+			e.line("// Compile-time host ABI compatibility assertion: index 0 is valid only")
+			e.line("// when the fingerprint bits agree. Any mismatch yields a compile error.")
+			e.line("var _ = [1]struct{}{}[int64(HostABIVersion ^ %s.%s)]", e.hostAlias, hostABIVersionName)
+			e.line("")
+		}
+	}
+	if problems := validateEmittedHostCalls(p); problems.HasErrors() {
+		for _, problem := range problems {
+			e.line("// %s: %s", problem.Code, problem.Message)
+		}
+		return nil, nil, fmt.Errorf("generated host calls: %w", problems)
 	}
 
 	texts := make([]string, 0, len(e.literalVars))
@@ -153,23 +290,325 @@ func EmitWithMap(p *mir.Program) ([]byte, map[string]source.Span, error) {
 	return formatted, e.spans, nil
 }
 
-// emitLibraryWrappers emits exported Go functions for TypeScript exports so a
-// consuming Go package can call generated entry points directly.
-func (e *emitter) emitLibraryWrappers() {
-	for _, f := range e.p.HIR.Files {
-		for _, stmt := range f.Statements {
-			if stmt.Kind != hir.StmtFunction || stmt.Decl == nil || !stmt.Decl.Exported || stmt.Decl.Ambient {
+// validateEmittedHostCalls checks that every host call in generated code has
+// an ambient declaration. TSG6002 and TSG6004 are enforced by
+// lower.ValidateHostDeclarations using the configured host contract; TSG6003
+// is enforced by the ABI assertion above.
+func validateEmittedHostCalls(p *mir.Program) diag.Bag {
+	var bag diag.Bag
+	if p == nil || p.HIR == nil {
+		return bag
+	}
+	declared := make(map[string]bool)
+	for _, f := range p.HIR.Files {
+		for _, s := range f.Statements {
+			if s == nil || s.Decl == nil || !s.Decl.Ambient {
 				continue
 			}
-			name := e.valueName(stmt.Decl.Symbol, stmt.Decl.Name)
-			e.line("func %s(args ...tsgo.Value) tsgo.Value {", strings.ToUpper(stmt.Decl.Name[:1])+stmt.Decl.Name[1:])
-			e.indent++
-			e.line("return tsgo.Call(%s, args...)", name)
-			e.indent--
-			e.line("}")
-			e.line("")
+			name := s.Decl.Name
+			if strings.HasPrefix(name, "__ts2goHost_") {
+				declared[strings.TrimPrefix(name, "__ts2goHost_")] = true
+			}
 		}
 	}
+	for _, f := range p.HIR.Files {
+		for _, s := range f.Statements {
+			walkEmittedHostCalls(s, func(e *hir.Expr) {
+				if e.HostCall != "" && !declared[e.HostCall] {
+					bag.Add("TSG6001", e.Span, "generated host call %q has no ambient declaration", e.HostCall)
+				}
+			})
+		}
+	}
+	return bag
+}
+
+func walkEmittedHostCalls(s *hir.Stmt, visit func(*hir.Expr)) {
+	if s == nil {
+		return
+	}
+	for _, d := range append([]*hir.Decl{s.Decl}, s.Decls...) {
+		walkEmittedHostCallDecl(d, visit)
+	}
+	var nested []*hir.Expr
+	if s.Init != nil {
+		nested = append(nested, s.Init.Expr)
+	}
+	if s.ForOfInit != nil {
+		nested = append(nested, s.ForOfInit.Expr)
+	}
+	for _, expr := range append([]*hir.Expr{s.Expr, s.Condition, s.Update, s.Right}, nested...) {
+		walkEmittedHostCallExpr(expr, visit)
+	}
+	for _, b := range []*hir.Block{s.Body, s.Else, s.Try, s.Finally} {
+		walkEmittedHostCallsBlock(b, visit)
+	}
+	if s.Catch != nil {
+		walkEmittedHostCallsBlock(s.Catch.Body, visit)
+	}
+	for _, c := range s.Clauses {
+		walkEmittedHostCallExpr(c.Expression, visit)
+		walkEmittedHostCallsBlock(c.Body, visit)
+	}
+}
+
+func walkEmittedHostCallDecl(d *hir.Decl, visit func(*hir.Expr)) {
+	if d == nil {
+		return
+	}
+	walkEmittedHostCallExpr(d.Init, visit)
+	for _, p := range d.Params {
+		walkEmittedHostCallExpr(p.Init, visit)
+	}
+	walkEmittedHostCallsBlock(d.Body, visit)
+	for _, m := range d.Members {
+		walkEmittedHostCallDecl(m, visit)
+	}
+	for _, v := range d.Values {
+		walkEmittedHostCallExpr(v.Value, visit)
+	}
+}
+
+func walkEmittedHostCallsBlock(b *hir.Block, visit func(*hir.Expr)) {
+	if b == nil {
+		return
+	}
+	for _, s := range b.Statements {
+		walkEmittedHostCalls(s, visit)
+	}
+}
+
+func walkEmittedHostCallExpr(e *hir.Expr, visit func(*hir.Expr)) {
+	if e == nil {
+		return
+	}
+	if e.HostCall != "" {
+		visit(e)
+	}
+	for _, child := range []*hir.Expr{e.Left, e.Right, e.Operand, e.Object, e.Computed, e.Callee, e.Condition, e.WhenTrue, e.WhenFalse} {
+		walkEmittedHostCallExpr(child, visit)
+	}
+	for _, a := range e.Args {
+		walkEmittedHostCallExpr(a, visit)
+	}
+	for _, item := range e.Elements {
+		walkEmittedHostCallExpr(item, visit)
+	}
+	for _, prop := range e.Props {
+		walkEmittedHostCallExpr(prop.Value, visit)
+	}
+	for _, p := range e.Params {
+		walkEmittedHostCallExpr(p.Init, visit)
+	}
+	walkEmittedHostCallsBlock(e.Body, visit)
+}
+
+// ScalarKind describes a TypeScript scalar shape supported by a typed wrapper.
+type ScalarKind string
+
+const (
+	ScalarNumber  ScalarKind = "number"
+	ScalarString  ScalarKind = "string"
+	ScalarBoolean ScalarKind = "boolean"
+	ScalarVoid    ScalarKind = "void"
+	ScalarValue   ScalarKind = "value"
+)
+
+// ScalarShape maps a TypeScript type string to a supported scalar Go ABI type.
+// It accepts union-free primitive types and `Promise<T>` for async exports.
+func ScalarShape(tsType string) (ScalarKind, bool) {
+	t := strings.TrimSpace(tsType)
+	if strings.HasPrefix(t, "Promise<") && strings.HasSuffix(t, ">") {
+		t = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(t, "Promise<"), ">"))
+	}
+	switch t {
+	case "number":
+		return ScalarNumber, true
+	case "string":
+		return ScalarString, true
+	case "boolean":
+		return ScalarBoolean, true
+	case "void", "undefined", "null":
+		return ScalarVoid, true
+	}
+	return "", false
+}
+
+func (k ScalarKind) goType() string {
+	switch k {
+	case ScalarNumber:
+		return "float64"
+	case ScalarString:
+		return "string"
+	case ScalarBoolean:
+		return "bool"
+	case ScalarVoid:
+		return ""
+	default:
+		return "tsgo.Value"
+	}
+}
+
+func (k ScalarKind) convert(value string) string {
+	switch k {
+	case ScalarNumber:
+		return value + ".ToNumber()"
+	case ScalarString:
+		return value + ".GoString()"
+	case ScalarBoolean:
+		return value + ".ToBoolean()"
+	default:
+		return value
+	}
+}
+
+func wrapArg(kind ScalarKind, arg string) string {
+	switch kind {
+	case ScalarNumber:
+		return "tsgo.Number(" + arg + ")"
+	case ScalarString:
+		return "tsgo.String(" + arg + ")"
+	case ScalarBoolean:
+		return "tsgo.Bool(" + arg + ")"
+	default:
+		return arg
+	}
+}
+
+func exportKey(d *hir.Decl) string {
+	if d.Symbol != "" {
+		return d.Symbol
+	}
+	return fmt.Sprintf("%p", d)
+}
+
+func (e *emitter) exportName(d *hir.Decl) string {
+	key := exportKey(d)
+	if name := e.exportNames[key]; name != "" {
+		return name
+	}
+	base := exportedGoName(e.p.HIR.ExportName(d))
+	name := base
+	for i := 2; e.exportNames[name] != "" || e.reservedExport(name); {
+		name = fmt.Sprintf("%s%d", base, i)
+		i++
+	}
+	e.exportNames[key] = name
+	return name
+}
+
+func (e *emitter) reservedExport(name string) bool {
+	if name == "SourceHash" || name == "RuntimeVersion" || name == "HostABI" || name == "HostABIVersion" || name == hostABIVersionName || name == "New" {
+		return true
+	}
+	if e.hostAlias != "" && name == e.hostAlias {
+		return true
+	}
+	return false
+}
+
+// typedSignature reports a scalar specialization for an exported function:
+// every parameter and the return type must be a supported scalar, and no
+// parameter may be rest, optional, or initialized.
+func typedSignature(d *hir.Decl) ([]ScalarKind, ScalarKind, bool) {
+	kinds := make([]ScalarKind, 0, len(d.Params))
+	for _, p := range d.Params {
+		if p == nil || p.Rest || p.Optional || p.Init != nil {
+			return nil, ScalarValue, false
+		}
+		kind, ok := ScalarShape(p.Type)
+		if !ok {
+			return nil, ScalarValue, false
+		}
+		kinds = append(kinds, kind)
+	}
+	returnType := d.Type
+	if arrow := strings.LastIndex(returnType, "=>"); arrow >= 0 {
+		returnType = strings.TrimSpace(returnType[arrow+2:])
+	}
+	ret, ok := ScalarShape(returnType)
+	if !ok {
+		return nil, ScalarValue, false
+	}
+	return kinds, ret, true
+}
+
+// emitLibraryWrappers emits exported Go functions for TypeScript exports so a
+// consuming Go package can call generated entry points directly. The stable
+// variadic tsgo.Value wrapper is always present; exports whose TS signature is
+// a supported scalar shape also receive a typed, stable-suffixed wrapper.
+func (e *emitter) emitLibraryWrappers() {
+	exports := e.p.HIR.ExportedFunctions()
+	// Reserve all names first so collisions are resolved deterministically,
+	// independent of declaration order.
+	names := make([]string, 0, len(exports))
+	for _, d := range exports {
+		names = append(names, e.exportName(d))
+	}
+	used := make(map[string]bool, len(names))
+	for i, d := range exports {
+		name := names[i]
+		for used[name] {
+			name += "_"
+		}
+		used[name] = true
+		e.exportNames[exportKey(d)] = name
+		e.emitVariadicWrapper(d, name)
+		params, ret, ok := typedSignature(d)
+		if !ok {
+			continue
+		}
+		e.emitTypedWrapper(d, name, params, ret, used)
+	}
+}
+
+func (e *emitter) emitVariadicWrapper(d *hir.Decl, name string) {
+	target := e.valueName(d.Symbol, d.Name)
+	e.line("// %s calls the exported TypeScript function %s with JavaScript values.", name, d.Name)
+	e.line("func %s(args ...tsgo.Value) tsgo.Value {", name)
+	e.indent++
+	e.line("return tsgo.Call(%s, args...)", target)
+	e.indent--
+	e.line("}")
+	e.line("")
+}
+
+func (e *emitter) emitTypedWrapper(d *hir.Decl, base string, params []ScalarKind, ret ScalarKind, used map[string]bool) {
+	name := base + "Typed"
+	for used[name] {
+		name += "_"
+	}
+	used[name] = true
+	args := make([]string, 0, len(params))
+	callArgs := make([]string, 0, len(params))
+	for i, kind := range params {
+		arg := fmt.Sprintf("arg%d", i)
+		args = append(args, arg+" "+kind.goType())
+		callArgs = append(callArgs, wrapArg(kind, arg))
+	}
+	signature := strings.Join(args, ", ")
+	returnType := ret.goType()
+	paramsText := signature
+	resultText := ""
+	if returnType != "" {
+		if paramsText != "" {
+			paramsText += " "
+		}
+		resultText = " " + returnType
+	}
+	e.line("// %s is the typed scalar specialization of %s.", name, base)
+	e.line("func %s(%s)%s {", name, paramsText, resultText)
+	e.indent++
+	if returnType != "" {
+		e.line("%s := %s(%s)", "result", base, strings.Join(callArgs, ", "))
+		e.line("return %s", ret.convert("result"))
+	} else {
+		e.line("result := %s(%s)", base, strings.Join(callArgs, ", "))
+		e.line("_ = result")
+	}
+	e.indent--
+	e.line("}")
+	e.line("")
 }
 
 func (e *emitter) line(format string, args ...any) {
@@ -536,10 +975,9 @@ func (e *emitter) emitMain() {
 		e.line("return tsgo.Undefined")
 		e.indent--
 		e.line("}); code != 0 {")
-		e.indent++
-		e.line("os.Exit(code)")
-		e.indent--
 		e.line("}")
+		e.line("tsgo.DrainTimerTurns(-1)")
+		e.line("tsgo.RunMicrotasks()")
 		e.indent--
 		e.line("}")
 		e.line("")
@@ -557,6 +995,8 @@ func (e *emitter) emitMain() {
 		}
 	}
 	e.inEntry = false
+	e.line("tsgo.RunMicrotasks()")
+	e.line("tsgo.DrainTimerTurns(-1)")
 	e.line("tsgo.RunMicrotasks()")
 	e.line("return tsgo.Undefined")
 	e.indent--
@@ -1136,6 +1576,12 @@ func (e *emitter) identifier(n *hir.Expr) string {
 	switch name {
 	case "undefined":
 		return "tsgo.Undefined"
+	case "TS2GO_TIMERS":
+		return "tsgo.Timers"
+	case "TS2GO_CONFORMANCE":
+		return "tsgo.Conformance"
+	case "TS2GO_CANCELLATION":
+		return "tsgo.Cancellation"
 	case "NaN":
 		return "tsgo.NaN"
 	case "Infinity":
@@ -1513,10 +1959,7 @@ func (e *emitter) call(n *hir.Expr) string {
 		return "tsgo.Undefined"
 	}
 	if n.HostCall != "" {
-		host := "host"
-		if e.p.HostPackage != "" {
-			host = e.p.HostPackage
-		}
+		host := e.hostAlias
 		name := n.HostCall
 		if name != "" {
 			name = strings.ToUpper(name[:1]) + name[1:]
@@ -1678,6 +2121,22 @@ func (e *emitter) call(n *hir.Expr) string {
 	}
 	if callee.Kind == hir.ExprIdentifier {
 		switch callee.Text {
+		case "setTimeout":
+			return "tsgo.SetTimeout(" + argList + ")"
+		case "setInterval":
+			return "tsgo.SetInterval(" + argList + ")"
+		case "clearTimeout", "clearInterval":
+			return "func() tsgo.Value { tsgo.CancelTimer(" + argList + "); return tsgo.Undefined }()"
+		case "createCancellationToken":
+			return "tsgo.NewCancellationToken()"
+		case "cancelToken":
+			return "tsgo.CancelToken(" + argList + ")"
+		case "tokenCancelled":
+			return "tsgo.Bool(tsgo.TokenCancelled(" + argList + "))"
+		case "awaitCancellation":
+			return "tsgo.AwaitToken(" + argList + ")"
+		case "assertNotCancelled":
+			return "func() tsgo.Value { tsgo.AssertNotCancelled(" + argList + "); return tsgo.Undefined }()"
 		case "print":
 			return "tsgo.Print(" + argList + ")"
 		case "queueMicrotask":

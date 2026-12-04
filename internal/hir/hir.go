@@ -1,7 +1,11 @@
 // Package hir defines a typed, JavaScript-semantic intermediate representation.
 package hir
 
-import "github.com/dusti/ts2go/internal/source"
+import (
+	"strings"
+
+	"github.com/dusti/ts2go/internal/source"
+)
 
 // Expression kinds. JS-prefixed kinds are explicit semantic operations; the Go
 // backend must lower them to runtime calls rather than native Go operators.
@@ -253,4 +257,79 @@ func (p *Program) TypeByID(id int) *Type {
 		}
 	}
 	return nil
+}
+
+// ExportName resolves the effective exported name of a declaration. A
+// `default` export uses its source file stem; an anonymous default function
+// uses the literal name "default".
+func (p *Program) ExportName(d *Decl) string {
+	if p == nil || d == nil {
+		return ""
+	}
+	if d.Name != "" && d.Name != "default" {
+		return d.Name
+	}
+	for _, f := range p.Files {
+		for _, stmt := range f.Statements {
+			if stmt == nil {
+				continue
+			}
+			decls := stmt.Decls
+			if len(decls) == 0 && stmt.Decl != nil {
+				decls = []*Decl{stmt.Decl}
+			}
+			for _, candidate := range decls {
+				if candidate == d {
+					return exportNameFromFile(f.Path)
+				}
+			}
+		}
+	}
+	if d.Name != "" {
+		return d.Name
+	}
+	return "default"
+}
+
+func exportNameFromFile(path string) string {
+	base := path
+	if i := strings.LastIndexAny(base, `/\`); i >= 0 {
+		base = base[i+1:]
+	}
+	base = strings.TrimSuffix(base, ".d.ts")
+	base = strings.TrimSuffix(base, ".ts")
+	var out strings.Builder
+	for i := 0; i < len(base); i++ {
+		c := base[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' {
+			out.WriteByte(c)
+		} else {
+			out.WriteByte('_')
+		}
+	}
+	if out.Len() == 0 {
+		return "default"
+	}
+	return out.String()
+}
+
+// ExportedFunctions returns exported, non-ambient function declarations in
+// source order. Library emission uses this as its single wrapper inventory.
+func (p *Program) ExportedFunctions() []*Decl {
+	if p == nil {
+		return nil
+	}
+	var out []*Decl
+	for _, f := range p.Files {
+		for _, stmt := range f.Statements {
+			if stmt == nil || stmt.Kind != StmtFunction || stmt.Decl == nil {
+				continue
+			}
+			d := stmt.Decl
+			if d.Exported && !d.Ambient && d.Kind != DeclAmbient {
+				out = append(out, d)
+			}
+		}
+	}
+	return out
 }
