@@ -32,6 +32,7 @@ const pinnedTypeScript = "5.9.3"
 // reuse snapshots produced by an older lowering/emitter.
 const compilerVersion = "1"
 const pinnedNodeOracle = "v24.22.2"
+const pinnedTSGoRuntime = "1"
 
 type options struct {
 	out         string
@@ -242,6 +243,9 @@ func compile(path string, opts *options) (*compiled, error) {
 	result := validate.Validate(snapshot, entry, config.ModuleAliasNames(cfg)...)
 
 	program := hir.Build(snapshot, entry)
+	for _, problem := range lower.ValidateHostDeclarationsWithOptions(program, result.HostDeclarations, lower.HostValidationFromConfig(cfg.HostDeclarations)) {
+		result.Diagnostics.Add(problem.Code, problem.Span, "%s", problem.Message)
+	}
 	return &compiled{cfg: cfg, inputs: inputs, result: result, program: program, set: set}, nil
 }
 
@@ -309,7 +313,9 @@ func runLibrary(args []string) int {
 		return code
 	}
 
-	hash := sourceHash(c.inputs)
+	manifest := newLibraryManifest(c, sourceHash(c.inputs))
+	hash := manifest.SourceHash
+
 	lowered := lower.LowerWithOptions(c.program, lower.LowerOptions{
 		Library:     true,
 		Package:     c.cfg.Package,
@@ -334,7 +340,7 @@ func runLibrary(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if err := writeLibraryManifest(c, newLibraryManifest(c, hash)); err != nil {
+	if err := writeLibraryManifest(c, manifest); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}

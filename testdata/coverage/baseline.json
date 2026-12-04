@@ -7,7 +7,10 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
     },
     {
       "name": "array_methods",
@@ -16,7 +19,10 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
     },
     {
       "name": "async",
@@ -25,7 +31,84 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "command-registry",
+      "path": "command-registry",
+      "hash": "7c4a2458ec711656e93f701fa1f54bf677734e282dab073fc9611098ad15f0c7",
+      "tier": "B",
+      "reason": "library or host bridge mode",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": true,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "commonjs-interop",
+      "path": "commonjs-interop",
+      "hash": "0cc4845af20a2c4efd309e313f04f4c98f4ecbb5581270d59b32d1cfe4081d11",
+      "tier": "B",
+      "reason": "library or host bridge mode",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": true,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "custom-messages",
+      "path": "custom-messages",
+      "hash": "9580d7ef92296747df7ca393dc7167a75053da960c47cabb77dc310a1c9f1547",
+      "tier": "B",
+      "reason": "library or host bridge mode",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": true,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "dynamic-module-forms",
+      "path": "dynamic-module-forms",
+      "hash": "e9a45a636e033b964bd8a5f9ac85218bde68317e1d83767b6c0a0ff0447232a6",
+      "tier": "D",
+      "reason": "diagnostics: TSG1004",
+      "errors": 5,
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": [
+        "TSG1004"
+      ]
+    },
+    {
+      "name": "event-bridge",
+      "path": "event-bridge",
+      "hash": "3e78675a5b448dbf4100e6d109b6bc362efdba1cf4885837c4d4db5647a3da2a",
+      "tier": "B",
+      "reason": "library or host bridge mode",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": true,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "extensionless-specifiers",
+      "path": "extensionless-specifiers",
+      "hash": "3fdc453bcc456729c984c5fc31b1dd0489630b3290e65e324c4f622ad1082e81",
+      "tier": "A",
+      "reason": "compiles unchanged",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
     },
     {
       "name": "for_of",
@@ -34,7 +117,10 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
     },
     {
       "name": "generics",
@@ -43,7 +129,58 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "js-to-ts-specifiers",
+      "path": "js-to-ts-specifiers",
+      "hash": "2857f7ec29c4293cf6ef549841d4fdc4e4d494e8480988c1d4121f834bf9c509",
+      "tier": "A",
+      "reason": "compiles unchanged",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "json-evaluation-order",
+      "path": "json-evaluation-order",
+      "hash": "4d9fdf97204746111e38ede52f81074ba23b8ac9bcfe43a98ac72e5c00665cfb",
+      "tier": "B",
+      "reason": "library or host bridge mode",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": true,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "json-imports",
+      "path": "json-imports",
+      "hash": "ef89ab8b9293d94e64506de426a631053aa2076a4173d895bf3bd886647545dd",
+      "tier": "A",
+      "reason": "compiles unchanged",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "mcp-helpers",
+      "path": "mcp-helpers",
+      "hash": "3e0ac3ede85dbcec4fcc8741c263fce7f9cd9525b569d7b80e976580d55cac41",
+      "tier": "B",
+      "reason": "library or host bridge mode",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": true,
+      "parity": "not-checked",
+      "codes": []
     },
     {
       "name": "microtasks",
@@ -52,7 +189,22 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "module-formats",
+      "path": "module-formats",
+      "hash": "ac7a80f93997f1cf6b2d673f24ab95a594f9b3fb9bcee502c52d5a68a4226809",
+      "tier": "B",
+      "reason": "library or host bridge mode",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": true,
+      "parity": "not-checked",
+      "codes": []
     },
     {
       "name": "modules",
@@ -61,7 +213,10 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
     },
     {
       "name": "ops",
@@ -70,7 +225,34 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "package-exports",
+      "path": "package-exports",
+      "hash": "6f6c379f04ed920fd7221199d78cd798d504e395dd6201502afb70ead96b1f9b",
+      "tier": "A",
+      "reason": "compiles unchanged",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "package-imports",
+      "path": "package-imports",
+      "hash": "b4b24638a9abc68e4106ab9eb7b69293f37e2f85d609d4cb5027184e1cb78465",
+      "tier": "A",
+      "reason": "compiles unchanged",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
     },
     {
       "name": "promises",
@@ -79,7 +261,34 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "provider-registry",
+      "path": "provider-registry",
+      "hash": "5f942a23ecc065af40a0b5d735c67ccab42174c30fddd0b9caf694f2f05ae40f",
+      "tier": "B",
+      "reason": "library or host bridge mode",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": true,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "session-inventory",
+      "path": "session-inventory",
+      "hash": "f629b79d4bc06da56dc2f8cde8d19a674a463d4990a98e15b774f78eb748b163",
+      "tier": "B",
+      "reason": "library or host bridge mode",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": true,
+      "parity": "not-checked",
+      "codes": []
     },
     {
       "name": "string_methods",
@@ -88,7 +297,10 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
     },
     {
       "name": "switch",
@@ -97,7 +309,10 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
     },
     {
       "name": "throws",
@@ -106,7 +321,22 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "tool-registry",
+      "path": "tool-registry",
+      "hash": "a5c4fecb2d7c572a51b284407c5c5385ed37ebf619893da734f4a22680b166bc",
+      "tier": "B",
+      "reason": "library or host bridge mode",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": true,
+      "parity": "not-checked",
+      "codes": []
     },
     {
       "name": "try_catch",
@@ -115,7 +345,10 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
     },
     {
       "name": "type_erasure",
@@ -124,7 +357,36 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "ui-widgets",
+      "path": "ui-widgets",
+      "hash": "cee23974035559aa11715ebbbd796bb9224611c5eb2f5c7dcadc8c9a239db0aa",
+      "tier": "B",
+      "reason": "library or host bridge mode",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": true,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
+      "name": "unsupported-syntax",
+      "path": "unsupported-syntax",
+      "hash": "b8280044884b7af4b99236737befd82cdc26f19a29f7a573c0845d599b432e8a",
+      "tier": "D",
+      "reason": "diagnostics: TSG1002",
+      "errors": 1,
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": [
+        "TSG1002"
+      ]
     },
     {
       "name": "utilities",
@@ -133,7 +395,10 @@
       "tier": "A",
       "reason": "compiles unchanged",
       "errors": 0,
-      "warnings": 0
+      "warnings": 0,
+      "rewritten": false,
+      "parity": "not-checked",
+      "codes": []
     }
   ]
 }

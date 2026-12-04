@@ -1,7 +1,7 @@
 {
   "typescript": "5.9.3",
   "nodeOracle": "v24.22.2",
-  "go": "go1.26.8",
+  "go": "go1.27.4",
   "ecmascriptTarget": "ES2020",
   "schemaVersion": 3
 }

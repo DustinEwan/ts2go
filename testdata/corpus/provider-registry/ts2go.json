@@ -1,0 +1,19 @@
+{
+  "entry": "main.ts",
+  "include": [
+    "host.ts",
+    "main.ts"
+  ],
+  "strict": true,
+  "library": true,
+  "package": "corpus",
+  "hostImport": "example.com/corpus/host",
+  "hostPackage": "host",
+  "hostABI": "corpus/v1",
+  "compilerOptions": {
+    "lib": [
+      "lib.es2020.d.ts",
+      "lib.dom.d.ts"
+    ]
+  }
+}

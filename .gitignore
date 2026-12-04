@@ -1,6 +1,9 @@
 node_modules/
 build/
 examples/*/build/
+!testdata/corpus/**/node_modules/
+testdata/corpus/**/node_modules/.cache/
+.tools/
 .ts2go/
 .DS_Store
 bench/work/

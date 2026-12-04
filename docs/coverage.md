@@ -16,8 +16,14 @@
 - Structural `PromiseLike`/thenable classification and await assimilation
 - Whitelisted globals: `print`, `NaN`, `Infinity`, `Math`, `JSON`, `Array`,
   `String`, `Number`, `Boolean`, `Promise`, `queueMicrotask`, `console`
+- Closed runtime helpers: `setTimeout`, `setInterval`, `clearTimeout`,
+  `clearInterval`, cancellation token functions, and the `TS2GO_TIMERS`,
+  `TS2GO_CONFORMANCE`, and `TS2GO_CANCELLATION` namespace allowlists
 - Conformant `String`/`Array` instance methods from the shared JS API registry;
   unknown instance methods fail with `TSG3002`
+- Static package resolution through `main`/`exports`/`imports`, `type: module`,
+  CommonJS default/named interop shapes, `.js`-to-`.ts`, directory indexes,
+  and JSON imports with deterministic evaluation order
 - `Promise.resolve`/`reject`/`all`/`race`, `.then`/`.catch`/`.finally`, and
   deterministic FIFO microtasks drained at program exit
 - `async` declarations, arrows, and methods; `await` in initializers, returns,
@@ -40,12 +46,12 @@
 - DOM and browser APIs
 - `eval`, `new Function`, `with`, dynamic `require`, dynamic `import`
 - `Proxy`, `Reflect`, property descriptors, getters/setters, prototype mutation
-- Generators, async generators, cancellation tokens, workers, timers
+- Generators, async generators, workers, full cancellation protocol, and full timer semantics beyond the deterministic closed helpers
 - `for-in`, catch guards, and destructured catch/for-of bindings
 - `await` in parameters, class fields, enum initializers, and non-async functions
-- Full `Date`, `Intl`, `RegExp`, `Symbol`, `WeakRef`, finalizers
+- Full `Date`, `Intl`, `RegExp`, `Symbol`, `WeakRef`, finalizers; only closed namespace helpers are admitted
 - Class inheritance, mixins, decorators, and JSX
-- Arbitrary npm packages and native modules
+- Arbitrary npm packages, native modules, dynamic `import`, dynamic `require`, `import.meta`, `__dirname`, and `__filename`
 
 ## Deferred from the roadmap
 
