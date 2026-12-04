@@ -8,6 +8,18 @@ import (
 	"strings"
 )
 
+// AddModuleAliases merges generated aliases into the configuration and
+// refreshes TypeScript path mappings.
+func AddModuleAliases(cfg *Config, aliases map[string]string) error {
+	if cfg.ModuleAliases == nil {
+		cfg.ModuleAliases = make(map[string]string)
+	}
+	for name, target := range aliases {
+		cfg.ModuleAliases[name] = target
+	}
+	return applyModuleAliases(cfg)
+}
+
 // applyModuleAliases exposes configured aliases to the TypeScript compiler as
 // path mappings. The virtual filesystem in tools/tsapi resolves those paths to
 // the same source files DiscoverInputs passes to the compiler.

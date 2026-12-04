@@ -205,6 +205,10 @@ func compile(path string, opts *options) (*compiled, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := config.ResolvePackageAliases(&cfg, &inputs); err != nil {
+		return nil, err
+	}
+
 	set := source.NewSet()
 	for _, in := range inputs {
 		set.Add(in.Path, in.Text)

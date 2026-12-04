@@ -65,29 +65,31 @@ func newLibraryManifest(c *compiled, sourceHash string) libraryManifest {
 
 func libraryConfigHash(cfg config.Config) string {
 	shape := struct {
-		Entry           string            `json:"entry,omitempty"`
-		Include         []string          `json:"include,omitempty"`
-		Exclude         []string          `json:"exclude,omitempty"`
-		Strict          bool              `json:"strict"`
-		CompilerOptions map[string]any    `json:"compilerOptions,omitempty"`
-		Library         bool              `json:"library,omitempty"`
-		Package         string            `json:"package,omitempty"`
-		HostImport      string            `json:"hostImport,omitempty"`
-		HostPackage     string            `json:"hostPackage,omitempty"`
-		HostABI         string            `json:"hostABI,omitempty"`
-		ModuleAliases   map[string]string `json:"moduleAliases,omitempty"`
+		Entry              string            `json:"entry,omitempty"`
+		Include            []string          `json:"include,omitempty"`
+		Exclude            []string          `json:"exclude,omitempty"`
+		Strict             bool              `json:"strict"`
+		CompilerOptions    map[string]any    `json:"compilerOptions,omitempty"`
+		Library            bool              `json:"library,omitempty"`
+		Package            string            `json:"package,omitempty"`
+		HostImport         string            `json:"hostImport,omitempty"`
+		HostPackage        string            `json:"hostPackage,omitempty"`
+		HostABI            string            `json:"hostABI,omitempty"`
+		ModuleAliases      map[string]string `json:"moduleAliases,omitempty"`
+		AutoPackageAliases bool              `json:"autoPackageAliases,omitempty"`
 	}{
-		Entry:           cfg.Entry,
-		Include:         cfg.Include,
-		Exclude:         cfg.Exclude,
-		Strict:          cfg.Strict,
-		CompilerOptions: cfg.CompilerOptions,
-		Library:         cfg.Library,
-		Package:         cfg.Package,
-		HostImport:      cfg.HostImport,
-		HostPackage:     cfg.HostPackage,
-		HostABI:         cfg.HostABI,
-		ModuleAliases:   cfg.ModuleAliases,
+		Entry:              cfg.Entry,
+		Include:            cfg.Include,
+		Exclude:            cfg.Exclude,
+		Strict:             cfg.Strict,
+		CompilerOptions:    cfg.CompilerOptions,
+		Library:            cfg.Library,
+		Package:            cfg.Package,
+		HostImport:         cfg.HostImport,
+		HostPackage:        cfg.HostPackage,
+		HostABI:            cfg.HostABI,
+		ModuleAliases:      cfg.ModuleAliases,
+		AutoPackageAliases: cfg.AutoPackageAliases,
 	}
 	data, err := json.Marshal(shape)
 	if err != nil {

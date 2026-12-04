@@ -13,29 +13,31 @@ import (
 )
 
 type Config struct {
-	Entry           string            `json:"entry,omitempty"`
-	Include         []string          `json:"include,omitempty"`
-	Exclude         []string          `json:"exclude,omitempty"`
-	OutDir          string            `json:"outDir,omitempty"`
-	Module          string            `json:"module,omitempty"`
-	Strict          bool              `json:"strict"`
-	CompilerOptions map[string]any    `json:"compilerOptions,omitempty"`
-	Library         bool              `json:"library,omitempty"`
-	Package         string            `json:"package,omitempty"`
-	HostImport      string            `json:"hostImport,omitempty"`
-	HostPackage     string            `json:"hostPackage,omitempty"`
-	HostABI         string            `json:"hostABI,omitempty"`
-	ModuleAliases   map[string]string `json:"moduleAliases,omitempty"`
+	Entry              string            `json:"entry,omitempty"`
+	Include            []string          `json:"include,omitempty"`
+	Exclude            []string          `json:"exclude,omitempty"`
+	OutDir             string            `json:"outDir,omitempty"`
+	Module             string            `json:"module,omitempty"`
+	Strict             bool              `json:"strict"`
+	CompilerOptions    map[string]any    `json:"compilerOptions,omitempty"`
+	Library            bool              `json:"library,omitempty"`
+	Package            string            `json:"package,omitempty"`
+	HostImport         string            `json:"hostImport,omitempty"`
+	HostPackage        string            `json:"hostPackage,omitempty"`
+	HostABI            string            `json:"hostABI,omitempty"`
+	ModuleAliases      map[string]string `json:"moduleAliases,omitempty"`
+	AutoPackageAliases bool              `json:"autoPackageAliases,omitempty"`
 
 	Root string `json:"-"`
 }
 
 func Default(root string) Config {
 	return Config{
-		Root:   root,
-		Strict: true,
-		OutDir: "build",
-		Module: "example.com/ts2go/generated",
+		Root:               root,
+		Strict:             true,
+		OutDir:             "build",
+		Module:             "example.com/ts2go/generated",
+		AutoPackageAliases: true,
 	}
 }
 

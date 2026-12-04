@@ -145,12 +145,17 @@ diagnostic instead of a build failure.
 Static local ESM imports are supported. Pi extensions use package specifiers
 and Node resolution behavior.
 
-Status: `ts2go.json` now accepts `moduleAliases`, mapping a bare specifier to a
-local `.ts` file. Alias targets are compiler inputs, TypeScript `paths` are
-configured automatically, validation accepts the bare specifier, unknown bare
-imports produce `TSG1004` with the specifier, and the manifest records aliases.
-Automatic `node_modules` package resolution remains open; a consumer such as the
-µPi installer supplies aliases for extension API shims.
+Status: `ts2go.json` accepts `moduleAliases`, mapping a bare specifier to a
+local `.ts` file, and `autoPackageAliases` (default true) resolves bare
+specifiers from the project's `node_modules`. Package roots and subpaths use
+`exports` (`import`/`types`/`default`), `main`, `module`, `types`, or an
+`index.ts` fallback; `.js` targets fall back to `.ts`. Alias targets become
+compiler inputs, TypeScript `paths` are configured automatically, validation
+accepts resolved bare specifiers, unresolved specifiers produce `TSG1004` with
+their name, and the manifest records aliases. CommonJS, JSON imports,
+`import.meta`, `__dirname`, and full jiti resolution remain open; a consumer
+can supply `moduleAliases` for API shims not present in `node_modules`.
+
 
 
 **Deliverables**
