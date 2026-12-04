@@ -41,14 +41,15 @@ type Result struct {
 }
 
 type walker struct {
-	diags      *diag.Bag
-	decls      map[string]Decl
-	syms       map[string]frontendast.Symbol
-	depth      int
-	class      bool
-	method     bool
-	awaitable  bool
-	awaitStack []bool
+	diags          *diag.Bag
+	decls          map[string]Decl
+	syms           map[string]frontendast.Symbol
+	depth          int
+	class          bool
+	method         bool
+	awaitable      bool
+	awaitStack     []bool
+	allowedModules map[string]bool
 }
 
 var hostCallPrefix = "__ts2goHost_"
@@ -93,7 +94,8 @@ var unsafeMembers = map[string]bool{
 	"prototype": true, "constructor": true, "__proto__": true,
 }
 
-func Validate(snapshot *frontendast.Snapshot, entry string) Result {
+func Validate(snapshot *frontendast.Snapshot, entry string, allowedModules ...string) Result {
+
 	r := Result{
 		Declarations: make(map[string]Decl),
 		Symbols:      snapshot.Symbols,
@@ -102,7 +104,10 @@ func Validate(snapshot *frontendast.Snapshot, entry string) Result {
 	if snapshot.Symbols != nil {
 		r.Symbols = snapshot.Symbols
 	}
-	w := &walker{diags: &r.Diagnostics, decls: r.Declarations, syms: r.Symbols, awaitable: true}
+	w := &walker{diags: &r.Diagnostics, decls: r.Declarations, syms: r.Symbols, awaitable: true, allowedModules: make(map[string]bool)}
+	for _, name := range allowedModules {
+		w.allowedModules[name] = true
+	}
 
 	for _, d := range snapshot.Diagnostics {
 		if strings.EqualFold(d.Category, "Error") {
@@ -315,10 +320,11 @@ func (w *walker) statement(n *frontendast.Node) {
 	case "TypeOnlyDeclaration":
 		w.declare(declarationName(n), DeclTypeOnly)
 	case "Import":
-		if n.Module == "" || (!strings.HasPrefix(n.Module, "./") && !strings.HasPrefix(n.Module, "../")) {
-			w.fail("TSG1004", n, "imports must be relative local modules")
+		if n.Module != "" && !strings.HasPrefix(n.Module, "./") && !strings.HasPrefix(n.Module, "../") && !w.allowedModules[n.Module] {
+			w.fail("TSG1004", n, "import %q is not a relative local module or configured module alias", n.Module)
 			return
 		}
+
 		if n.DefaultName != nil && symbolOf(n.DefaultName) != "" {
 			sym := symbolOf(n.DefaultName)
 			w.decls[sym] = Decl{Symbol: sym, Name: nodeName(n.DefaultName), Kind: DeclVariable, File: n.File}
@@ -333,10 +339,11 @@ func (w *walker) statement(n *frontendast.Node) {
 			}
 		}
 	case "ExportDeclaration":
-		if n.Module != "" && !strings.HasPrefix(n.Module, ".") {
-			w.fail("TSG1004", n, "re-exports must be local")
+		if n.Module != "" && !strings.HasPrefix(n.Module, ".") && !w.allowedModules[n.Module] {
+			w.fail("TSG1004", n, "re-export %q is not a relative local module or configured module alias", n.Module)
 			return
 		}
+
 	case "ExpressionStatement":
 		w.expression(n.Expression)
 	case "Return":

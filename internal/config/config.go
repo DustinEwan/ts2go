@@ -13,18 +13,21 @@ import (
 )
 
 type Config struct {
-	Entry           string         `json:"entry,omitempty"`
-	Include         []string       `json:"include,omitempty"`
-	Exclude         []string       `json:"exclude,omitempty"`
-	OutDir          string         `json:"outDir,omitempty"`
-	Module          string         `json:"module,omitempty"`
-	Strict          bool           `json:"strict"`
-	CompilerOptions map[string]any `json:"compilerOptions,omitempty"`
-	Library         bool           `json:"library,omitempty"`
-	Package         string         `json:"package,omitempty"`
-	HostImport      string         `json:"hostImport,omitempty"`
-	HostPackage     string         `json:"hostPackage,omitempty"`
-	Root            string         `json:"-"`
+	Entry           string            `json:"entry,omitempty"`
+	Include         []string          `json:"include,omitempty"`
+	Exclude         []string          `json:"exclude,omitempty"`
+	OutDir          string            `json:"outDir,omitempty"`
+	Module          string            `json:"module,omitempty"`
+	Strict          bool              `json:"strict"`
+	CompilerOptions map[string]any    `json:"compilerOptions,omitempty"`
+	Library         bool              `json:"library,omitempty"`
+	Package         string            `json:"package,omitempty"`
+	HostImport      string            `json:"hostImport,omitempty"`
+	HostPackage     string            `json:"hostPackage,omitempty"`
+	HostABI         string            `json:"hostABI,omitempty"`
+	ModuleAliases   map[string]string `json:"moduleAliases,omitempty"`
+
+	Root string `json:"-"`
 }
 
 func Default(root string) Config {
@@ -77,6 +80,10 @@ func Load(root string) (Config, error) {
 			cfg.CompilerOptions["strict"] = true
 		}
 	}
+	if err := applyModuleAliases(&cfg); err != nil {
+		return Config{}, err
+	}
+
 	return cfg, nil
 }
 
@@ -150,6 +157,11 @@ func DiscoverInputs(cfg Config) ([]source.Input, error) {
 			return nil, err
 		}
 	}
+	aliasPaths, err := moduleAliasPaths(cfg)
+	if err != nil {
+		return nil, err
+	}
+	paths = append(paths, aliasPaths...)
 
 	sort.Strings(paths)
 	var inputs []source.Input

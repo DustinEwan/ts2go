@@ -10,6 +10,15 @@ Pi extension API and its documented TypeScript modules.
 This is a ts2go-side plan. µPi integration is an acceptance consumer, not the
 source of the compiler contract.
 
+## Separation boundary
+
+ts2go owns TypeScript syntax, JS semantics, generated Go, module resolution
+policy, artifact identity, and the generic host-call calling convention.
+µPi owns the Go implementation of host functions, the Pi extension API shim,
+TUI/AI bridges, and the installer/build integration that selects compiled Go
+artifacts. No Pi-specific runtime behavior belongs in the compiler.
+
+
 ## Coverage policy
 
 Keep the current fail-closed rule: unsupported syntax, APIs, or module forms
@@ -65,11 +74,23 @@ The Node sidecar can be removed only when:
 Every diagnostic class observed in the corpus has an issue-sized work item
 and a priority based on corpus frequency and user impact.
 
+Status: `ts2go coverage [path] [--json] [--baseline file]` is implemented. It
+discovers every project with a `ts2go.json`, compiles it, and reports tier A/B/D
+with diagnostic codes and counts. Library-mode or host-shim sources are tier B.
+`make coverage` reports the `examples/` corpus as JSON, and
+`make coverage-check` compares it with `testdata/coverage/baseline.json`.
+The checked-in baseline currently covers `examples/`; the npm/GitHub corpus
+and parity status column remain to be added.
+
 ### 2. Stable library ABI
 
-Current `ts2go library` emits exported zero-argument wrapper functions and a
-`SourceHash` of TypeScript input paths and text. That is enough for an
-embedded smoke test, not for arbitrary extensions.
+`ts2go library` emits exported variadic `tsgo.Value` wrappers returning
+`tsgo.Value`, a `SourceHash`, and a versioned `manifest.json`. `library --check`
+compares generated constants, manifest versions, source hash, config hash,
+package identity, host import/package, and host ABI, with JSON output available.
+Typed scalar specialization and a manifest dependency lock remain open.
+
+
 
 **Deliverables**
 
@@ -82,8 +103,9 @@ embedded smoke test, not for arbitrary extensions.
   - host ABI version;
   - config options, entrypoint, module resolution mode, and dependency locks.
 - `SourceHash` computed over the whole manifest input set, not just TS files.
-- A `ts2go library --check` mode that verifies an existing artifact without
-  regenerating it, with a machine-readable stale reason.
+- `ts2go library --check` verifies generated constants and manifest identity,
+  including machine-readable stale reasons.
+
 - A documented naming rule for exported TS identifiers; the current
   first-letter capitalization is not sufficient for acronyms or `default`.
 
@@ -94,8 +116,11 @@ exported extension factories without bespoke glue.
 
 ### 3. Host-call contract
 
-`__ts2goHost_*` ambient declarations now lower to Go calls through a host
-package. This needs to become a supported, versioned contract.
+`__ts2goHost_*` ambient declarations lower to Go calls through a host package.
+Library generation now requires `--host-abi` or `hostABI` in `ts2go.json` when
+such declarations are present, emits `const HostABI`, and records the ABI in
+`manifest.json`. Signature and callback-ownership validation remain open.
+
 
 **Deliverables**
 
@@ -119,6 +144,14 @@ diagnostic instead of a build failure.
 
 Static local ESM imports are supported. Pi extensions use package specifiers
 and Node resolution behavior.
+
+Status: `ts2go.json` now accepts `moduleAliases`, mapping a bare specifier to a
+local `.ts` file. Alias targets are compiler inputs, TypeScript `paths` are
+configured automatically, validation accepts the bare specifier, unknown bare
+imports produce `TSG1004` with the specifier, and the manifest records aliases.
+Automatic `node_modules` package resolution remains open; a consumer such as the
+µPi installer supplies aliases for extension API shims.
+
 
 **Deliverables**
 

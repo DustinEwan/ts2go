@@ -54,7 +54,9 @@ type LowerOptions struct {
 	Package     string
 	HostImport  string
 	HostPackage string
-	SourceHash  string
+	HostABI     string
+
+	SourceHash string
 }
 
 // Lower assigns stable Go identifiers and explicit runtime operations.
@@ -100,8 +102,10 @@ func LowerWithOptions(p *hir.Program, opts LowerOptions) *mir.Program {
 		Package:     opts.Package,
 		HostImport:  opts.HostImport,
 		HostPackage: opts.HostPackage,
-		SourceHash:  opts.SourceHash,
-		AsyncEntry:  hasTopLevelAwait(p),
+		HostABI:     opts.HostABI,
+
+		SourceHash: opts.SourceHash,
+		AsyncEntry: hasTopLevelAwait(p),
 	}
 }
 

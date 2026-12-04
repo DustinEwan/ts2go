@@ -14,8 +14,10 @@ type Program struct {
 	Package     string
 	HostImport  string
 	HostPackage string
-	SourceHash  string
-	AsyncEntry  bool
+	HostABI     string
+
+	SourceHash string
+	AsyncEntry bool
 }
 
 func (p *Program) Name(symbol, fallback string) string {

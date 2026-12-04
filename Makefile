@@ -1,4 +1,4 @@
-.PHONY: help deps fmt vet build test demo check explain sourcemap conformance bench bench-parity bench-report
+.PHONY: help deps fmt vet build test demo check coverage coverage-check explain sourcemap conformance bench bench-parity bench-report
 
 help:
 	@echo "deps   - install pinned TypeScript bridge dependency"
@@ -7,6 +7,8 @@ help:
 	@echo "build  - build all Go packages"
 	@echo "test   - run all tests"
 	@echo "demo   - build and run the utilities example"
+	@echo "coverage - report example corpus coverage as JSON"
+	@echo "coverage-check - fail on coverage drift from the checked-in baseline"
 	@echo "explain - print updated TSG3002/TSG4001 diagnostics"
 	@echo "sourcemap - build an example with a JSON source map"
 	@echo "conformance - run the full test suite"
@@ -35,6 +37,12 @@ demo:
 
 check:
 	go run ./cmd/ts2go check ./examples/utilities
+
+coverage:
+	go run ./cmd/ts2go coverage ./examples --json
+
+coverage-check:
+	go run ./cmd/ts2go coverage ./examples --baseline testdata/coverage/baseline.json
 
 explain:
 	@go run ./cmd/ts2go explain TSG3002

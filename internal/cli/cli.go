@@ -31,6 +31,7 @@ const pinnedTypeScript = "5.9.3"
 // compilerVersion is part of the cache key so a compiler change can never
 // reuse snapshots produced by an older lowering/emitter.
 const compilerVersion = "1"
+const pinnedNodeOracle = "v24.22.2"
 
 type options struct {
 	out         string
@@ -42,6 +43,9 @@ type options struct {
 	libPackage  string
 	hostImport  string
 	hostPackage string
+	baseline    string
+	check       bool
+	hostABI     string
 }
 
 type compiled struct {
@@ -70,9 +74,11 @@ func Run(args []string) int {
 		return 0
 	case "check":
 		return runCheck(args[1:])
-
+	case "coverage":
+		return runCoverage(args[1:])
 	case "library":
 		return runLibrary(args[1:])
+
 	case "build":
 		return runBuild(args[1:], false)
 	case "run":
@@ -87,8 +93,11 @@ func Run(args []string) int {
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   ts2go check [path] [--entry file] [--json]
+  ts2go coverage [path] [--baseline file] [--json]
   ts2go build [path] [-o outDir] [-m module] [--entry file] [--sourcemap]
-  ts2go library [path] [-o outDir] [-m module] [--package name] [--host-import path] [--host-package name] [--entry file]
+  ts2go library [path] [-o outDir] [-m module] [--package name] [--host-import path] [--host-package name] [--host-abi id] [--entry file] [--check] [--json]
+
+
   ts2go run [path] [-o outDir] [-m module] [--sourcemap] [-- args...]
   ts2go explain TSG####`)
 
@@ -109,6 +118,10 @@ func newFlags(name string) (*flag.FlagSet, *options) {
 	fs.StringVar(&opts.libPackage, "package", "", "generated Go package name for library mode")
 	fs.StringVar(&opts.hostImport, "host-import", "", "Go import path of the host-call implementation")
 	fs.StringVar(&opts.hostPackage, "host-package", "", "Go package name of the host-call implementation")
+	fs.StringVar(&opts.baseline, "baseline", "", "fail on drift from this coverage baseline")
+	fs.BoolVar(&opts.check, "check", false, "verify an existing generated Go library is current")
+	fs.StringVar(&opts.hostABI, "host-abi", "", "host ABI identifier required by generated host calls")
+
 	return fs, opts
 }
 
@@ -128,7 +141,7 @@ func parsePath(fs *flag.FlagSet, args []string) (string, []string, error) {
 
 func splitArgs(args []string) ([]string, []string) {
 	var flags, positional []string
-	boolFlags := map[string]bool{"json": true, "sourcemap": true, "library": true, "h": true, "help": true}
+	boolFlags := map[string]bool{"json": true, "sourcemap": true, "library": true, "check": true, "h": true, "help": true}
 
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -177,6 +190,9 @@ func loadConfig(path string, opts *options) (config.Config, error) {
 	if opts.hostPackage != "" {
 		cfg.HostPackage = opts.hostPackage
 	}
+	if opts.hostABI != "" {
+		cfg.HostABI = opts.hostABI
+	}
 	return cfg, nil
 }
 
@@ -219,7 +235,8 @@ func compile(path string, opts *options) (*compiled, error) {
 		}
 	}
 	entry := config.EntryPath(cfg, inputs)
-	result := validate.Validate(snapshot, entry)
+	result := validate.Validate(snapshot, entry, config.ModuleAliasNames(cfg)...)
+
 	program := hir.Build(snapshot, entry)
 	return &compiled{cfg: cfg, inputs: inputs, result: result, program: program, set: set}, nil
 }
@@ -274,26 +291,37 @@ func runLibrary(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	if hasHostDeclarations(c.inputs) && c.cfg.HostABI == "" {
+		fmt.Fprintln(os.Stderr, "host ABI required: pass --host-abi or set hostABI in ts2go.json")
+		return 1
+	}
+	if opts.check {
+		if c.result.Diagnostics.HasErrors() {
+			return report(c, false)
+		}
+		return checkLibraryArtifact(c, opts.json)
+	}
 	if code := report(c, false); code != 0 {
 		return code
 	}
+
 	hash := sourceHash(c.inputs)
 	lowered := lower.LowerWithOptions(c.program, lower.LowerOptions{
 		Library:     true,
 		Package:     c.cfg.Package,
 		HostImport:  c.cfg.HostImport,
 		HostPackage: c.cfg.HostPackage,
+		HostABI:     c.cfg.HostABI,
 		SourceHash:  hash,
 	})
+
 	generated, _, err := golang.EmitWithMap(lowered)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	outDir := c.cfg.OutDir
-	if !filepath.IsAbs(outDir) {
-		outDir = filepath.Join(c.cfg.Root, outDir)
-	}
+	outDir := libraryOutDir(c)
+
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -302,6 +330,11 @@ func runLibrary(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	if err := writeLibraryManifest(c, newLibraryManifest(c, hash)); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+
 	fmt.Fprintln(os.Stderr, "generated", filepath.Join(outDir, "generated.go"), "hash", hash)
 	return 0
 }

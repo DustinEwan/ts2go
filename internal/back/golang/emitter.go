@@ -113,6 +113,10 @@ func EmitWithMap(p *mir.Program) ([]byte, map[string]source.Span, error) {
 		e.line("const SourceHash = %q", p.SourceHash)
 		e.line("")
 	}
+	if p.Library && p.HostABI != "" {
+		e.line("const HostABI = %q", p.HostABI)
+		e.line("")
+	}
 
 	texts := make([]string, 0, len(e.literalVars))
 	for text := range e.literalVars {
@@ -158,9 +162,9 @@ func (e *emitter) emitLibraryWrappers() {
 				continue
 			}
 			name := e.valueName(stmt.Decl.Symbol, stmt.Decl.Name)
-			e.line("func %s() {", strings.ToUpper(stmt.Decl.Name[:1])+stmt.Decl.Name[1:])
+			e.line("func %s(args ...tsgo.Value) tsgo.Value {", strings.ToUpper(stmt.Decl.Name[:1])+stmt.Decl.Name[1:])
 			e.indent++
-			e.line("_ = tsgo.Call(%s)", name)
+			e.line("return tsgo.Call(%s, args...)", name)
 			e.indent--
 			e.line("}")
 			e.line("")
