@@ -115,6 +115,15 @@ type CatalogEntry struct {
 	Message string
 }
 
+// Stable host-contract diagnostic codes. Generated code and validation share
+// these identifiers so consumers can match them in JSON output.
+const (
+	CodeUndeclaredHostCall = "TSG6001"
+	CodeMalformedHostDecl  = "TSG6002"
+	CodeHostABIMismatch    = "TSG6003"
+	CodeHostCallContext    = "TSG6004"
+)
+
 var catalog = map[string]CatalogEntry{
 	"TSG0001": {"TypeScript compiler diagnostic", "The pinned TypeScript compiler reported an error or warning."},
 	"TSG0002": {"Frontend failure", "The TypeScript compiler API bridge could not produce a snapshot."},
@@ -128,6 +137,10 @@ var catalog = map[string]CatalogEntry{
 	"TSG3002": {"Unsupported member access", "This namespace member or instance method is absent from the shared JS API registry and has no conformant runtime representation."},
 	"TSG4001": {"Async subset limit", "Async functions, methods, await, top-level await, for-await, and structural thenables are supported; timers and generators are not."},
 	"TSG5001": {"Invalid program", "The program could not be lowered safely."},
+	"TSG6001": {"Undeclared host function", "A __ts2goHost_* call has no matching ambient declaration in the configured host declaration schema."},
+	"TSG6002": {"Malformed host declaration", "The host declaration signature is missing, malformed, uses an unsupported callback ownership shape, or contradicts its cancellation mode."},
+	"TSG6003": {"Host ABI mismatch", "The generated HostABIVersion does not match TS2GO_HOST_ABI_VERSION exported by the imported host package."},
+	"TSG6004": {"Unsupported host call context", "The host declaration is not permitted in this call context or cancellation behavior."},
 }
 
 func Explain(code string) string {

@@ -2,11 +2,13 @@
 package validate
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/dusti/ts2go/internal/diag"
 	frontendast "github.com/dusti/ts2go/internal/frontend/ast"
 	"github.com/dusti/ts2go/internal/jsapi"
+	"github.com/dusti/ts2go/internal/lower"
 	"github.com/dusti/ts2go/internal/source"
 )
 
@@ -34,29 +36,34 @@ type Decl struct {
 }
 
 type Result struct {
-	Diagnostics  diag.Bag
-	Declarations map[string]Decl
-	Symbols      map[string]frontendast.Symbol
-	Entry        string
+	Diagnostics      diag.Bag
+	Declarations     map[string]Decl
+	Symbols          map[string]frontendast.Symbol
+	HostDeclarations map[string]lower.HostSignature
+	Entry            string
 }
 
 type walker struct {
-	diags          *diag.Bag
-	decls          map[string]Decl
-	syms           map[string]frontendast.Symbol
-	depth          int
-	class          bool
-	method         bool
-	awaitable      bool
-	awaitStack     []bool
-	allowedModules map[string]bool
+	diags            *diag.Bag
+	decls            map[string]Decl
+	syms             map[string]frontendast.Symbol
+	depth            int
+	class            bool
+	method           bool
+	awaitable        bool
+	awaitStack       []bool
+	allowedModules   map[string]bool
+	hostDeclarations map[string]lower.HostSignature
 }
 
 var hostCallPrefix = "__ts2goHost_"
 
 var ambientAllowed = map[string]bool{
 	"print": true, "console": true, "String": true, "Number": true, "Boolean": true,
-	"queueMicrotask": true,
+	"queueMicrotask": true, "setTimeout": true, "setInterval": true,
+	"clearTimeout": true, "clearInterval": true, "createCancellationToken": true,
+	"cancelToken": true, "tokenCancelled": true, "awaitCancellation": true,
+	"assertNotCancelled": true,
 }
 
 var allowedGlobals = map[string]bool{
@@ -64,6 +71,24 @@ var allowedGlobals = map[string]bool{
 	"Math": true, "JSON": true, "Array": true,
 	"String": true, "Number": true, "Boolean": true,
 	"print": true, "console": true, "queueMicrotask": true,
+}
+
+var helperNamespaces = map[string]bool{
+	"TS2GO_TIMERS": true, "TS2GO_CONFORMANCE": true, "TS2GO_CANCELLATION": true,
+}
+
+var unsafeMembers = map[string]bool{
+	"prototype": true, "constructor": true, "__proto__": true,
+	"apply": true, "call": true, "bind": true,
+}
+
+// closedHelpers are runtime entry points with no conformant JavaScript object
+// semantics. Only direct calls are allowed; reading them as values, passing
+// them as callbacks, or accessing their members is rejected.
+var closedHelpers = map[string]bool{
+	"setTimeout": true, "setInterval": true, "clearTimeout": true,
+	"clearInterval": true, "createCancellationToken": true, "cancelToken": true,
+	"tokenCancelled": true, "awaitCancellation": true, "assertNotCancelled": true,
 }
 
 // namespaceMembers is the fail-closed allowlist of members on ambient
@@ -88,23 +113,18 @@ var namespaceMembers = map[string]map[string]bool{
 	"Boolean": {},
 }
 
-// unsafeMembers are reflection or prototype hooks with no conformant runtime
-// support, regardless of the receiver.
-var unsafeMembers = map[string]bool{
-	"prototype": true, "constructor": true, "__proto__": true,
-}
-
 func Validate(snapshot *frontendast.Snapshot, entry string, allowedModules ...string) Result {
 
 	r := Result{
-		Declarations: make(map[string]Decl),
-		Symbols:      snapshot.Symbols,
-		Entry:        entry,
+		Declarations:     make(map[string]Decl),
+		Symbols:          snapshot.Symbols,
+		HostDeclarations: make(map[string]lower.HostSignature),
+		Entry:            entry,
 	}
 	if snapshot.Symbols != nil {
 		r.Symbols = snapshot.Symbols
 	}
-	w := &walker{diags: &r.Diagnostics, decls: r.Declarations, syms: r.Symbols, awaitable: true, allowedModules: make(map[string]bool)}
+	w := &walker{diags: &r.Diagnostics, decls: r.Declarations, syms: r.Symbols, awaitable: true, allowedModules: make(map[string]bool), hostDeclarations: r.HostDeclarations}
 	for _, name := range allowedModules {
 		w.allowedModules[name] = true
 	}
@@ -261,6 +281,18 @@ func (w *walker) statement(n *frontendast.Node) {
 				w.fail("TSG1003", n, "ambient declaration %q is not whitelisted", name)
 				return
 			}
+			if strings.HasPrefix(name, hostCallPrefix) {
+				hostName := strings.TrimPrefix(name, hostCallPrefix)
+				params := make([]string, 0, len(n.Parameters))
+				for _, param := range n.Parameters {
+					params = append(params, param.TypeText)
+				}
+				w.hostDeclarations[hostName] = lower.HostSignature{
+					Params: params,
+					Return: n.TypeText,
+					Span:   n.Span(),
+				}
+			}
 			w.declare(declarationName(n), DeclAmbient)
 			return
 		}
@@ -344,6 +376,15 @@ func (w *walker) statement(n *frontendast.Node) {
 			return
 		}
 
+	case "ExportAssignment":
+		// JSON modules are materialized by the resolver as virtual sources with
+		// `export const value = <literal> as const; export default value;`.
+		// Only that exact shape is accepted; arbitrary default exports stay
+		// unsupported.
+		if nodeName(n.Expression) == "value" && strings.Contains(n.File, "node_modules/") {
+			break
+		}
+		w.fail("TSG1004", n, "default export assignment is unsupported")
 	case "ExpressionStatement":
 		w.expression(n.Expression)
 	case "Return":
@@ -436,6 +477,15 @@ func (w *walker) statement(n *frontendast.Node) {
 				w.statement(s)
 			}
 		}
+	case "Unsupported":
+		if n.OriginalKind == "ExportAssignment" {
+			if strings.Contains(n.File, "node_modules/") {
+				break
+			}
+			w.fail("TSG1004", n, "default export assignment is unsupported")
+			break
+		}
+		w.fail("TSG1001", n, "unsupported statement: %s", n.Text)
 	case "Break", "Continue", "Empty":
 		// No operands.
 	default:
@@ -473,11 +523,23 @@ func (w *walker) expression(n *frontendast.Node) {
 			w.fail("TSG2001", n, "`this` has no receiver in this context")
 			return
 		}
-		if name == "eval" || name == "require" || name == "process" || name == "globalThis" {
+		if helper := helperName(n); helper != "" {
+			w.fail("TSG3002", n, "runtime helper %q must be called directly", helper)
+			return
+		}
+		if name == "require" {
+			w.fail("TSG1004", n, "dynamic %s is unsupported; use a static local import", describeModuleForm("require", ""))
+			return
+		}
+		if name == "eval" || name == "process" || name == "globalThis" {
 			w.fail("TSG3001", n, "global %q is unsupported", name)
 			return
 		}
-		if n.Symbol == "" && !allowedGlobals[name] {
+		if name == "__dirname" || name == "__filename" {
+			w.fail("TSG1004", n, "CommonJS global %q is unsupported; use a static local import", name)
+			return
+		}
+		if n.Symbol == "" && !allowedGlobals[name] && !closedHelpers[name] {
 			w.fail("TSG3001", n, "unresolved global %q is unsupported", name)
 		}
 	case "This":
@@ -579,10 +641,63 @@ func (w *walker) expression(n *frontendast.Node) {
 	case "Spread", "ObjectPattern", "ArrayPattern":
 		w.fail("TSG1001", n, "%s is unsupported", n.Kind)
 	case "Unsupported":
+		// The TS bridge serializes `export default value` as an Unsupported
+		// expression. Virtual JSON modules generated by the package resolver
+		// are the only sources allowed to use that exact form.
+		if strings.HasPrefix(n.Text, "export default ") && strings.Contains(n.File, "node_modules/") {
+			break
+		}
+		if strings.Contains(n.Text, "import.meta") {
+			w.fail("TSG1004", n, "import.meta property %q is unsupported; module metadata must come from the host", n.Text)
+			return
+		}
+		if strings.Contains(n.Text, "import(") {
+			w.fail("TSG1004", n, "dynamic %s is unsupported; use a static local import", describeModuleForm("import", moduleSpecifier(n.Arguments)))
+			return
+		}
+		if strings.Contains(n.Text, "require(") {
+			w.fail("TSG1004", n, "dynamic %s is unsupported; use a static local import", describeModuleForm("require", moduleSpecifier(n.Arguments)))
+			return
+		}
 		w.fail("TSG1001", n, "unsupported syntax: %s", n.Text)
 	default:
 		w.fail("TSG1001", n, "expression kind %q is unsupported (%s)", n.Kind, n.OriginalKind)
 	}
+}
+
+// helperName reports the compiler-visible runtime helper a node refers to.
+// Closed helpers are callable only directly; reflection on the value is
+// rejected so helper objects cannot escape into user code.
+func helperName(n *frontendast.Node) string {
+	for n != nil && (n.Kind == "Parenthesized" || n.Kind == "TypeWrapper") {
+		n = n.Expression
+	}
+	if n == nil || n.Kind != "Identifier" {
+		return ""
+	}
+	name := nodeName(n)
+	if closedHelpers[name] || helperNamespaces[name] {
+		return name
+	}
+	return ""
+}
+
+// moduleSpecifier names the first string argument of a module-loading form
+// so diagnostics identify the rejected form and specifier precisely.
+func moduleSpecifier(args []*frontendast.Node) string {
+	for _, arg := range args {
+		if arg != nil && arg.Kind == "StringLiteral" {
+			return arg.Text
+		}
+	}
+	return ""
+}
+
+func describeModuleForm(form, specifier string) string {
+	if specifier == "" {
+		return form + "()"
+	}
+	return form + "(" + strconv.Quote(specifier) + ")"
 }
 
 // namespaceOf reports the ambient namespace a member receiver refers to.
@@ -596,7 +711,7 @@ func namespaceOf(n *frontendast.Node) string {
 		return ""
 	}
 	name := nodeName(n)
-	if _, ok := namespaceMembers[name]; ok {
+	if _, ok := namespaceMembers[name]; ok || helperNamespaces[name] {
 		return name
 	}
 	return ""
@@ -604,7 +719,13 @@ func namespaceOf(n *frontendast.Node) string {
 
 // member validates a property read and its operands.
 func (w *walker) member(n *frontendast.Node) {
-	w.expression(n.Object)
+	if n.Object != nil && n.Object.Kind == "Unsupported" && strings.Contains(nodeName(n.Object), "import.meta") {
+		w.fail("TSG1004", n, "import.meta property %q is unsupported; module metadata must come from the host", "import.meta."+n.Name)
+		return
+	}
+	if namespaceOf(n.Object) == "" {
+		w.expression(n.Object)
+	}
 	if n.Computed {
 		w.expression(n.ComputedExpr)
 	}
@@ -635,9 +756,13 @@ func (w *walker) memberName(n *frontendast.Node) {
 		return
 	}
 	if ns := namespaceOf(n.Object); ns != "" {
-		if !namespaceMembers[ns][name] {
+		if !jsapi.GlobalNamespaceMember(ns, name) && !namespaceMembers[ns][name] {
 			w.fail("TSG3002", n, "%s.%s is not supported", ns, name)
 		}
+		return
+	}
+	if obj := helperName(n.Object); obj != "" && !helperNamespaces[obj] {
+		w.fail("TSG3002", n, "member %q of runtime helper %q is unsupported", name, obj)
 		return
 	}
 	// Property reads stay dynamic; unsupported *method calls* are checked in
@@ -687,9 +812,32 @@ func (w *walker) call(n *frontendast.Node) {
 		return
 	}
 
+	form := ""
+	if callee.Kind == "Unsupported" && nodeName(callee) == "import" {
+		form = "import"
+	} else if callee.Kind == "Identifier" && nodeName(callee) == "require" {
+		form = "require"
+	}
+	if form != "" {
+		w.fail("TSG1004", callee, "dynamic %s is unsupported; use a static local import", describeModuleForm(form, moduleSpecifier(n.Arguments)))
+		return
+	}
+	if callee.Kind == "Identifier" {
+		if helper := helperName(callee); helper != "" {
+			if !jsapi.GlobalSupported(helper) {
+				w.fail("TSG3001", callee, "runtime helper %q is unsupported", helper)
+			}
+			return
+		}
+	}
 	w.expression(callee)
 	if callee.Kind == "Identifier" {
 		name := nodeName(callee)
+		if name == "import" || callee.OriginalKind == "ImportKeyword" {
+			w.fail("TSG1004", callee, "dynamic %s is unsupported; use a static local import", describeModuleForm("import", moduleSpecifier(n.Arguments)))
+			return
+		}
+
 		if callee.Symbol != "" {
 			if d, ok := w.decls[callee.Symbol]; ok && d.Kind == DeclClass {
 				w.fail("TSG2001", callee, "class %q must be instantiated with `new`", name)

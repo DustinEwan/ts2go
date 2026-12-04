@@ -72,3 +72,30 @@ func TestAllowsRejectsUnknownAndWrongReceiver(t *testing.T) {
 		t.Fatal("supported methods should be allowed")
 	}
 }
+
+func TestGlobalCatalogParity(t *testing.T) {
+	for _, name := range jsapi.GlobalNames() {
+		if !jsapi.GlobalSupported(name) {
+			t.Errorf("catalogued global %q is not supported", name)
+		}
+	}
+	for _, name := range []string{"eval", "require", "process", "globalThis", "Proxy", "Reflect"} {
+		if jsapi.GlobalSupported(name) {
+			t.Errorf("unsafe global %q is catalogued", name)
+		}
+	}
+	for _, ns := range []string{"TS2GO_TIMERS", "TS2GO_CONFORMANCE", "TS2GO_CANCELLATION"} {
+		members := jsapi.NamespaceMembers(ns)
+		if len(members) == 0 {
+			t.Fatalf("namespace %q has no members", ns)
+		}
+		for _, member := range members {
+			if !jsapi.GlobalNamespaceMember(ns, member) {
+				t.Errorf("namespace member %s.%s is not allowed", ns, member)
+			}
+		}
+		if jsapi.GlobalNamespaceMember(ns, "prototype") || jsapi.GlobalNamespaceMember(ns, "constructor") {
+			t.Errorf("namespace %q exposes reflection members", ns)
+		}
+	}
+}

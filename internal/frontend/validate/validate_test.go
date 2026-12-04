@@ -176,7 +176,7 @@ func TestUnsupportedFeaturesFailClosed(t *testing.T) {
 		{"await in class field", "class C { v = await Promise.resolve(1); } export {};", "TSG4001"},
 		{"eval", "const x = eval(\"1\");", "TSG3001"},
 		{"destructuring", "const { a } = { a: 1 };", "TSG1001"},
-		{"dynamic import", "import(\"x\");", "TSG1001"},
+		{"dynamic import", "import(\"x\");", "TSG1004"},
 		{"JSON.parse non-function reviver", "const x = JSON.parse('{}', 1);", "TSG0001"},
 		{"JSON.parse extra argument", "const x = JSON.parse('{}', (key: string, value: any) => value, 3);", "TSG0001"},
 	}
@@ -187,6 +187,93 @@ func TestUnsupportedFeaturesFailClosed(t *testing.T) {
 				t.Fatalf("want %s, got %s: %s", tt.code, codes(r), r.Diagnostics.Render(nil))
 			}
 		})
+	}
+}
+
+func TestModuleFormsFailClosedWithPreciseDiagnostics(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"dynamic import", `const p = import("pkg");`, "TSG1004"},
+		{"require call", `const p = require("pkg");`, "TSG1004"},
+		{"dirname", `const dir = __dirname;`, "TSG1004"},
+		{"filename", `const file = __filename;`, "TSG1004"},
+		{"default export", `const v = 1; export default v;`, "TSG1004"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := validate.Validate(snapshot(t, tt.src), "main.ts")
+			if !strings.Contains(codes(r), tt.want) {
+				t.Fatalf("want %s, got %s: %s", tt.want, codes(r), r.Diagnostics.Render(nil))
+			}
+		})
+	}
+}
+
+func TestDynamicModuleDiagnosticsNameFormAndSpecifier(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"dynamic import", `const p = import("pkg-a");`, `import("pkg-a")`},
+		{"require", `const p = require("pkg-b");`, `require("pkg-b")`},
+		{"import.meta property", `const u = import.meta.url;`, `import.meta.url`},
+		{"dirname", `const d = __dirname;`, `__dirname`},
+		{"filename", `const f = __filename;`, `__filename`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := validate.Validate(snapshot(t, tt.src), "main.ts")
+			if !strings.Contains(codes(r), "TSG1004") {
+				t.Fatalf("want TSG1004, got %s: %s", codes(r), r.Diagnostics.Render(nil))
+			}
+			if !strings.Contains(r.Diagnostics.Render(nil), tt.want) {
+				t.Fatalf("diagnostic %q does not name %q", r.Diagnostics.Render(nil), tt.want)
+			}
+		})
+	}
+}
+
+func TestRuntimeHelperNamespaceMembersFailClosed(t *testing.T) {
+	src := `
+declare const TS2GO_CONFORMANCE: { match(pattern: string, flags: string, text: string): boolean };
+const ok: boolean = TS2GO_CONFORMANCE.match("a", "", "a");
+const bad = TS2GO_CONFORMANCE.exec("a");
+`
+	r := validate.Validate(snapshot(t, src), "main.ts")
+	if !strings.Contains(codes(r), "TSG3002") {
+		t.Fatalf("want TSG3002, got %s: %s", codes(r), r.Diagnostics.Render(nil))
+	}
+	if !strings.Contains(r.Diagnostics.Render(nil), "TS2GO_CONFORMANCE.exec") {
+		t.Fatalf("diagnostic does not name rejected member: %s", r.Diagnostics.Render(nil))
+	}
+}
+
+func TestHostDeclarationsCollected(t *testing.T) {
+	src := "declare function __ts2goHost_registerCommand(name: string): number;\n"
+	r := validate.Validate(snapshot(t, src), "main.ts")
+	sig, ok := r.HostDeclarations["registerCommand"]
+	if !ok {
+		t.Fatalf("missing host signature: %v", r.HostDeclarations)
+	}
+	if len(sig.Params) != 1 || sig.Params[0] != "string" || sig.Return != "number" {
+		t.Fatalf("signature=%+v", sig)
+	}
+	if sig.Span.File != "main.ts" || sig.Span.Line != 1 {
+		t.Fatalf("span=%+v", sig.Span)
+	}
+	if strings.Contains(codes(r), "TSG1003") {
+		t.Fatalf("unexpected diagnostics %s", codes(r))
+	}
+}
+
+func TestImportMetaFailClosed(t *testing.T) {
+	r := validate.Validate(snapshot(t, `const url = import.meta.url;`), "main.ts")
+	if !strings.Contains(codes(r), "TSG1004") {
+		t.Fatalf("want TSG1004, got %s: %s", codes(r), r.Diagnostics.Render(nil))
 	}
 }
 
