@@ -25,6 +25,7 @@ var (
 		"utf16Length", "utf16At", "utf16CodeUnitAt",
 		"utf16FromGo", "utf16ToGo", "utf16FromUnits", "utf16Ensemble",
 	}
+	dateMembers  = []string{"now"}
 	timerMembers = []string{
 		"setTimeout", "setInterval", "clearTimeout", "clearInterval",
 		"drain", "pending", "reset", "run",
@@ -46,6 +47,7 @@ var globals = map[string]Global{
 	"awaitCancellation":       {Kind: GlobalFunction},
 	"assertNotCancelled":      {Kind: GlobalFunction},
 	"TS2GO_TIMERS":            {Kind: GlobalNamespace, Members: timerMembers},
+	"Date":                    {Kind: GlobalNamespace, Members: dateMembers},
 	"TS2GO_CONFORMANCE":       {Kind: GlobalNamespace, Members: conformanceMembers},
 	"TS2GO_CANCELLATION":      {Kind: GlobalNamespace, Members: tokenMembers},
 }

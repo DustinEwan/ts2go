@@ -70,3 +70,27 @@ func TestIteratorOverNextObjectAndCleanup(t *testing.T) {
 		t.Fatalf("return called %d times, want 1", closed)
 	}
 }
+
+func TestSpreadIntoPreservesOrderAndEvaluatesSourceOnce(t *testing.T) {
+	calls := 0
+	iterator := tsgo.NewObject()
+	tsgo.Set(iterator, tsgo.String("next"), tsgo.Func(func(this tsgo.Value, args ...tsgo.Value) tsgo.Value {
+		calls++
+		result := tsgo.NewObject()
+		tsgo.Set(result, tsgo.String("value"), tsgo.Number(float64(calls)))
+		tsgo.Set(result, tsgo.String("done"), tsgo.Bool(calls > 2))
+		return result
+	}))
+	prefix := []tsgo.Value{tsgo.Number(0)}
+	values := tsgo.SpreadInto(prefix, iterator)
+	if calls != 3 {
+		t.Fatalf("iterator.next called %d times, want 3", calls)
+	}
+	if len(values) != 3 || values[0].ToNumber() != 0 || values[1].ToNumber() != 1 || values[2].ToNumber() != 2 {
+		t.Fatalf("values = %v, want [0 1 2]", values)
+	}
+	if got := tsgo.SpreadValues(tsgo.NewArray(tsgo.Number(4), tsgo.Number(5))); len(got) != 2 ||
+		got[0].ToNumber() != 4 || got[1].ToNumber() != 5 {
+		t.Fatalf("SpreadValues = %v, want [4 5]", got)
+	}
+}

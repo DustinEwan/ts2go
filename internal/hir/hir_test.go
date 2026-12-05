@@ -116,6 +116,310 @@ const top = await g();
 	}
 }
 
+func TestHIRLowersTemplateLiteralsAndCompoundAdd(t *testing.T) {
+	p := build(t, "const x = 1;\n"+
+		"const s = `a${x}b`;\n"+
+		"let result = \"start\";\n"+
+		"const text = \"!\";\n"+
+		"result += text;\n"+
+		"function wrap(v: string): string { return `outer ${`inner ${v}`} tail`; }\n")
+	var init, compound *hir.Expr
+	var ret *hir.Stmt
+	for _, s := range p.Files[0].Statements {
+		for _, d := range s.Decls {
+			if d.Name == "s" {
+				init = d.Init
+			}
+		}
+		if s.Kind == hir.StmtExpression && s.Expr != nil && s.Expr.Kind == hir.JSAssign {
+			compound = s.Expr
+		}
+		if s.Kind == hir.StmtFunction && s.Decl != nil && s.Decl.Body != nil && len(s.Decl.Body.Statements) > 0 {
+			ret = s.Decl.Body.Statements[0]
+		}
+	}
+	// `a${x}b` becomes (("a" + x) + "b").
+	if init == nil || init.Kind != hir.JSAdd || init.Left == nil || init.Left.Kind != hir.JSAdd {
+		t.Fatalf("template was not lowered to a JS.Add chain: %+v", init)
+	}
+	inner := init.Left
+	if inner.Left == nil || inner.Left.Kind != hir.ExprString || inner.Left.Text != "a" {
+		t.Fatalf("template head missing: %+v", inner.Left)
+	}
+	if inner.Right == nil || inner.Right.Kind != hir.ExprIdentifier || inner.Right.Text != "x" {
+		t.Fatalf("template substitution missing: %+v", inner.Right)
+	}
+	if init.Right == nil || init.Right.Kind != hir.ExprString || init.Right.Text != "b" {
+		t.Fatalf("template tail missing: %+v", init.Right)
+	}
+	// result += text becomes result = result + text.
+	if compound == nil || compound.Left == nil || compound.Left.Kind != hir.ExprIdentifier || compound.Left.Text != "result" {
+		t.Fatalf("compound assignment target missing: %+v", compound)
+	}
+	sum := compound.Right
+	if sum == nil || sum.Kind != hir.JSAdd || sum.Left == nil || sum.Left.Kind != hir.ExprIdentifier || sum.Left.Text != "result" {
+		t.Fatalf("compound assignment read missing: %+v", sum)
+	}
+	if sum.Right == nil || sum.Right.Kind != hir.ExprIdentifier || sum.Right.Text != "text" {
+		t.Fatalf("compound assignment operand missing: %+v", sum.Right)
+	}
+	if compound.Left == sum.Left {
+		t.Fatal("compound assignment read and write share one expression node")
+	}
+	if ret == nil || ret.Kind != hir.StmtReturn || ret.Expr == nil || ret.Expr.Kind != hir.JSAdd {
+		t.Fatalf("nested template return missing: %+v", ret)
+	}
+	if ret.Expr.Left == nil || ret.Expr.Left.Kind != hir.JSAdd || ret.Expr.Right == nil || ret.Expr.Right.Kind != hir.ExprString {
+		t.Fatalf("nested template chain is flat: %+v", ret.Expr)
+	}
+}
+
+func TestHIRLowersDateNowAndNumericUpdates(t *testing.T) {
+	p := build(t, `
+let i = 1;
+const obj = { n: 2 };
+i++;
+--i;
+const post = i++;
+const pre = ++i;
+const now = Date.now();
+obj.n++;
+`)
+	var updates []*hir.Expr
+	var now, post, pre *hir.Expr
+	for _, s := range p.Files[0].Statements {
+		if s.Kind == hir.StmtExpression && s.Expr != nil && s.Expr.Kind == hir.JSUpdate {
+			updates = append(updates, s.Expr)
+		}
+		for _, d := range s.Decls {
+			switch d.Name {
+			case "post":
+				post = d.Init
+			case "pre":
+				pre = d.Init
+			case "now":
+				now = d.Init
+			}
+		}
+	}
+	if len(updates) != 3 {
+		t.Fatalf("want 3 update expressions, got %d", len(updates))
+	}
+	want := []string{hir.JSPostIncrement, hir.JSPreDecrement, hir.JSPostIncrement}
+	for i, expr := range updates {
+		if expr.Operator != want[i] || expr.Left == nil || expr.Left.Kind != hir.JSAssign || expr.Right == nil {
+			t.Fatalf("update %d has wrong shape: %+v", i, expr)
+		}
+		assign := expr.Left
+		add := assign.Right
+		if add == nil || add.Right == nil || add.Right.Kind != hir.ExprNumber || add.Right.Text != "1" {
+			t.Fatalf("update %d is not an increment/decrement: %+v", i, assign)
+		}
+		wantKind := hir.JSSubtract
+		if expr.Operator == hir.JSPostIncrement || expr.Operator == hir.JSPreIncrement {
+			wantKind = hir.JSAdd
+		}
+		if add.Kind != wantKind {
+			t.Fatalf("update %d has kind %q, want %q", i, add.Kind, wantKind)
+		}
+		op := "+"
+		if expr.Operator == hir.JSPreDecrement || expr.Operator == hir.JSPostDecrement {
+			op = "-"
+		}
+		if add.Operator != op {
+			t.Fatalf("update %d has operator %q, want %q", i, add.Operator, op)
+		}
+		if add.Left != expr.Operand {
+			t.Fatalf("update %d read operand is not shared with the assignment", i)
+		}
+		source := add.Left
+		if source == nil || source.Kind != hir.JSUpdateSource || source.Operand == nil {
+			t.Fatalf("update %d source missing: %+v", i, source)
+		}
+		target := source.Operand
+		if i < 2 {
+			if target.Kind != hir.ExprIdentifier || target.Text != "i" {
+				t.Fatalf("update %d identifier target missing: %+v", i, target)
+			}
+		} else if target.Kind != hir.ExprMember || target.Name != "n" {
+			t.Fatalf("update %d member target missing: %+v", i, target)
+		}
+		if assign.Left == nil || assign.Left.Kind != target.Kind {
+			t.Fatalf("update %d write target missing: %+v", i, assign.Left)
+		}
+	}
+	if post == nil || post.Kind != hir.JSUpdate || post.Operator != hir.JSPostIncrement ||
+		post.Right == nil || post.Right.Kind != hir.JSUpdateSource {
+		t.Fatalf("postfix value expression is wrong: %+v", post)
+	}
+	if pre == nil || pre.Kind != hir.JSUpdate || pre.Operator != hir.JSPreIncrement ||
+		pre.Right == nil || pre.Right.Kind != hir.JSAssign {
+		t.Fatalf("prefix value expression is wrong: %+v", pre)
+	}
+	if now == nil || now.Kind != hir.JSDateNow {
+		t.Fatalf("Date.now() did not lower to JS.DateNow: %+v", now)
+	}
+}
+
+func TestHIRLowersObjectDestructuring(t *testing.T) {
+	p := build(t, `
+declare function next(): { text: string; sources: { key: string; label: string }[] };
+const { text, sources: items } = next();
+for (const { key: id, label } of items) { }
+`)
+	if len(p.Files) != 1 || len(p.Files[0].Statements) < 3 {
+		t.Fatalf("unexpected HIR shape: %+v", p.Files)
+	}
+	decl := p.Files[0].Statements[1]
+	if decl.Kind != hir.StmtVariable || len(decl.Decls) != 2 || len(decl.Assignments) != 2 {
+		t.Fatalf("object pattern did not lower to one variable statement: %+v", decl)
+	}
+	for i, want := range []struct{ name, key string }{{"text", "text"}, {"items", "sources"}} {
+		d := decl.Decls[i]
+		if d.Name != want.name || d.Init != nil {
+			t.Fatalf("declaration %d: want %s without initializer, got %+v", i, want.name, d)
+		}
+		assignment := decl.Assignments[i]
+		if assignment.Kind != hir.JSAssign || assignment.Left == nil || assignment.Left.Text != want.name ||
+			assignment.Right == nil || assignment.Right.Kind != hir.ExprMember || assignment.Right.Name != want.key {
+			t.Fatalf("assignment %d: want %s reading %s, got %+v", i, want.name, want.key, assignment)
+		}
+		if assignment.Right.Object == nil || assignment.Right.Object.Kind != hir.ExprCall {
+			t.Fatalf("assignment %d does not read from the source expression: %+v", i, assignment.Right)
+		}
+		if i > 0 && decl.Assignments[0].Right.Object != assignment.Right.Object {
+			t.Fatal("source expression was built twice for one declaration statement")
+		}
+	}
+	loop := p.Files[0].Statements[2]
+	if loop.Kind != hir.StmtForOf || loop.ForOfInit == nil || loop.ForOfInit.Kind != hir.StmtVariable {
+		t.Fatalf("for-of object pattern missing variable initializer: %+v", loop)
+	}
+	decls := loop.ForOfInit.Decls
+	if len(decls) != 3 || decls[0].Name != "__ts2goLoopValue" || decls[0].Init != nil ||
+		decls[1].Name != "id" || decls[2].Name != "label" {
+		t.Fatalf("for-of declarations missing: %+v", decls)
+	}
+	assignments := loop.ForOfInit.Assignments
+	if len(assignments) != 2 {
+		t.Fatalf("for-of assignments missing: %+v", loop.ForOfInit)
+	}
+	for i, want := range []struct{ name, key string }{{"id", "key"}, {"label", "label"}} {
+		assignment := assignments[i]
+		if assignment.Kind != hir.JSAssign || assignment.Left == nil || assignment.Left.Text != want.name ||
+			assignment.Right == nil || assignment.Right.Kind != hir.ExprMember || assignment.Right.Name != want.key {
+			t.Fatalf("for-of assignment %d: want %s reading %s, got %+v", i, want.name, want.key, assignment)
+		}
+		obj := assignment.Right.Object
+		if obj == nil || obj.Kind != hir.ExprIdentifier || obj.Text != "__ts2goLoopValue" {
+			t.Fatalf("for-of member does not read the loop temporary: %+v", assignment.Right)
+		}
+	}
+}
+
+func TestHIRLowersSpreadArgumentsAndElements(t *testing.T) {
+	p := build(t, `
+declare function print(value: string): void;
+const values: number[] = [2];
+function record(a: number, b: number, c: number): string { return ""; }
+record(1, ...values, 3);
+const merged: number[] = [0, ...values, 4];
+`)
+	if len(p.Files) != 1 || len(p.Files[0].Statements) < 5 {
+		t.Fatalf("unexpected HIR shape: %+v", p.Files)
+	}
+	call := p.Files[0].Statements[3].Expr
+	if call == nil || call.Kind != hir.ExprCall || len(call.Args) != 3 {
+		t.Fatalf("call spread was not preserved: %+v", p.Files[0].Statements[3])
+	}
+	if call.Args[0].Kind != hir.ExprNumber || call.Args[0].Text != "1" ||
+		call.Args[2].Kind != hir.ExprNumber || call.Args[2].Text != "3" {
+		t.Fatalf("argument order changed: %+v", call.Args)
+	}
+	spread := call.Args[1]
+	if spread.Kind != hir.JSSpread || spread.Operand == nil ||
+		spread.Operand.Kind != hir.ExprIdentifier || spread.Operand.Text != "values" {
+		t.Fatalf("argument spread source is wrong: %+v", spread)
+	}
+	array := p.Files[0].Statements[4].Decls[0].Init
+	if array == nil || array.Kind != hir.ExprArray || len(array.Elements) != 3 {
+		t.Fatalf("array spread was not preserved: %+v", p.Files[0].Statements[4])
+	}
+	item := array.Elements[1]
+	if item.Kind != hir.JSSpread || item.Operand == nil ||
+		item.Operand.Kind != hir.ExprIdentifier || item.Operand.Text != "values" {
+		t.Fatalf("array spread source is wrong: %+v", item)
+	}
+}
+
+func TestHIRLowersRegexNullishAndOptionalSyntax(t *testing.T) {
+	p := build(t, `
+declare function print(value: string): void;
+declare const a: any;
+declare const b: any;
+declare const key: string;
+const pattern = /^[0-9a-fA-F]{20,}$/;
+const ok = pattern.test("01234567890123456789");
+const inline = /pattern/im.test("PATTERN");
+const matched = "pattern".match(/pattern/i);
+const coalesced = a ?? b;
+const property = a?.b;
+const indexed = a?.[key];
+const called = a?.(1);
+`)
+	find := func(kind string) *hir.Expr {
+		t.Helper()
+		var found *hir.Expr
+		var walk func(*hir.Expr)
+		walk = func(e *hir.Expr) {
+			if e == nil || found != nil {
+				return
+			}
+			if e.Kind == kind {
+				found = e
+				return
+			}
+			for _, child := range []*hir.Expr{e.Left, e.Right, e.Operand, e.Object, e.Computed,
+				e.Callee, e.Condition, e.WhenTrue, e.WhenFalse} {
+				walk(child)
+			}
+			for _, list := range [][]*hir.Expr{e.Args, e.Elements} {
+				for _, item := range list {
+					walk(item)
+				}
+			}
+		}
+		for _, f := range p.Files {
+			for _, s := range f.Statements {
+				walk(s.Expr)
+				if s.Decl != nil {
+					walk(s.Decl.Init)
+				}
+			}
+		}
+		if found == nil {
+			t.Fatalf("no %s expression in HIR", kind)
+		}
+		return found
+	}
+	literal := find(hir.JSRegExpLiteral)
+	if literal.Text != `^[0-9a-fA-F]{20,}$` || literal.RegexFlags != "" {
+		t.Fatalf("regex literal was not normalized: %+v", literal)
+	}
+	if test := find(hir.JSRegExpTest); test.Object == nil || len(test.Args) != 1 {
+		t.Fatalf("regex test was not lowered: %+v", test)
+	}
+	if nullish := find(hir.JSNullish); nullish.Left == nil || nullish.Right == nil {
+		t.Fatalf("nullish coalesce was not lowered: %+v", nullish)
+	}
+	if get := find(hir.JSOptionalGet); get.Object == nil {
+		t.Fatalf("optional access was not lowered: %+v", get)
+	}
+	if call := find(hir.JSOptionalCall); call.Callee == nil || len(call.Args) != 1 {
+		t.Fatalf("optional call was not lowered: %+v", call)
+	}
+}
+
 func TestParseNumber(t *testing.T) {
 	for text, want := range map[string]float64{"10": 10, "0x10": 16, "1e3": 1000, ".5": 0.5} {
 		got, err := hir.ParseNumber(text)

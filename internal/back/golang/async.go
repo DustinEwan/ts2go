@@ -108,17 +108,52 @@ func (a *asyncGen) complete() {
 	a.e.line("return tsgo.Undefined")
 }
 
+// predeclareBlockVariables declares all value bindings in a block before
+// emitting its statements. Forward references from callbacks installed early
+// in the block (for example `pi.on(...)` before a const arrow function) then
+// resolve to Go locals declared in the same scope.
+func (a *asyncGen) predeclareBlockVariables(stmts []*hir.Stmt) {
+	for _, s := range stmts {
+		if s == nil || s.Kind != hir.StmtVariable {
+			continue
+		}
+		for _, d := range s.Decls {
+			if d == nil || d.Name == "" {
+				continue
+			}
+			name := a.e.valueName(d.Symbol, d.Name)
+			if a.predeclared[name] {
+				continue
+			}
+			a.e.line("var %s %s", name, a.e.goValueType(d.Symbol))
+			a.predeclared[name] = true
+		}
+	}
+}
+
 func (a *asyncGen) block(stmts []*hir.Stmt, k func()) {
 	if len(stmts) == 0 {
 		k()
 		return
 	}
+	previous := a.predeclared
+	declared := make(map[string]bool, len(previous)+len(stmts))
+	for name := range previous {
+		declared[name] = true
+	}
+	a.predeclared = declared
+	a.predeclareBlockVariables(stmts)
+	a.e.predeclared = declared
 	if !a.topLevel && canUseSyncStatement(stmts[0]) {
 		a.e.statement(stmts[0])
 		a.block(stmts[1:], k)
+		a.predeclared = previous
+		a.e.predeclared = previous
 		return
 	}
 	a.stmt(stmts[0], func() { a.block(stmts[1:], k) })
+	a.predeclared = previous
+	a.e.predeclared = previous
 }
 
 // canUseSyncStatement reports whether a statement can keep the straight-line
@@ -220,7 +255,7 @@ func (a *asyncGen) stmt(s *hir.Stmt, k func()) {
 			a.rejectValue(a.e.expr(value))
 		})
 	case hir.StmtVariable:
-		a.declarations(s.Decls, k)
+		a.declarationsWithAssignments(s, k)
 	case hir.StmtExpression:
 		a.spill(s.Expr, func(value *hir.Expr) {
 			a.e.line("_ = %s", a.e.expr(value))
@@ -315,6 +350,27 @@ func (a *asyncGen) withFinally(fnName string, outer *asyncFinally, fn func()) {
 	a.final = &asyncFinally{fn: fnName, outer: outer}
 	fn()
 	a.final = old
+}
+
+func (a *asyncGen) declarationsWithAssignments(s *hir.Stmt, k func()) {
+	if len(s.Assignments) == 0 {
+		a.declarations(s.Decls, k)
+		return
+	}
+	a.declarations(s.Decls, func() {
+		var emit func(int)
+		emit = func(i int) {
+			if i == len(s.Assignments) {
+				k()
+				return
+			}
+			a.spill(s.Assignments[i], func(value *hir.Expr) {
+				a.e.line("_ = %s", a.e.expr(value))
+				emit(i + 1)
+			})
+		}
+		emit(0)
+	})
 }
 
 func (a *asyncGen) declarations(decls []*hir.Decl, k func()) {
@@ -452,7 +508,7 @@ func (a *asyncGen) forOfStmt(s *hir.Stmt, k func()) {
 	if s.ForOfInit != nil && s.ForOfInit.Kind == hir.StmtVariable {
 		for _, d := range s.ForOfInit.Decls {
 			name := a.e.valueName(d.Symbol, d.Name)
-			a.e.line("var %s tsgo.Value", name)
+			a.e.line("var %s %s", name, a.e.goValueType(d.Symbol))
 			a.predeclared[name] = true
 		}
 	}
@@ -518,8 +574,19 @@ func (a *asyncGen) forOfStmt(s *hir.Stmt, k func()) {
 
 func (a *asyncGen) forOfBinding(init *hir.Stmt, value string) {
 	if init != nil && init.Kind == hir.StmtVariable && len(init.Decls) > 0 {
-		d := init.Decls[0]
-		a.assign(a.e.valueName(d.Symbol, d.Name), value)
+		first := init.Decls[0]
+		a.assign(a.e.valueName(first.Symbol, first.Name), value)
+		var emit func(int)
+		emit = func(i int) {
+			if i == len(init.Assignments) {
+				return
+			}
+			a.spill(init.Assignments[i], func(v *hir.Expr) {
+				a.e.line("_ = %s", a.e.expr(v))
+				emit(i + 1)
+			})
+		}
+		emit(0)
 		return
 	}
 	if init != nil && init.Expr != nil {
@@ -537,7 +604,7 @@ func (a *asyncGen) loopStmt(s *hir.Stmt, k func()) {
 	if s.Kind == hir.StmtFor && s.Init != nil {
 		for _, d := range s.Init.Decls {
 			name := a.e.valueName(d.Symbol, d.Name)
-			a.e.line("var %s tsgo.Value", name)
+			a.e.line("var %s %s", name, a.e.goValueType(d.Symbol))
 			a.predeclared[name] = true
 		}
 	}
@@ -882,6 +949,11 @@ func stmtHasAwait(s *hir.Stmt) bool {
 	}
 	if exprHasAwait(s.Expr) || exprHasAwait(s.Condition) || exprHasAwait(s.Update) || stmtHasAwait(s.Init) {
 		return true
+	}
+	for _, expr := range s.Assignments {
+		if exprHasAwait(expr) {
+			return true
+		}
 	}
 	for _, d := range s.Decls {
 		if exprHasAwait(d.Init) {

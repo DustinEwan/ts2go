@@ -66,6 +66,7 @@ type Node struct {
 	Prefix       bool     `json:"prefix"`
 	Private      bool     `json:"private"`
 	Raw          bool     `json:"raw"`
+	RegexFlags   string   `json:"regexFlags"`
 	Modifiers    []string `json:"modifiers"`
 
 	Statements   []*Node `json:"statements"`

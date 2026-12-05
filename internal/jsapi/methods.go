@@ -16,6 +16,8 @@ const (
 	ReceiverObject
 	ReceiverFunction
 	ReceiverPromise
+	ReceiverNumber
+	ReceiverRegExp
 )
 
 var methodReceivers = map[string][]Receiver{
@@ -45,6 +47,8 @@ var methodReceivers = map[string][]Receiver{
 	"concat":            {ReceiverString, ReceiverArray},
 	"padStart":          {ReceiverString},
 	"padEnd":            {ReceiverString},
+	"match":             {ReceiverString},
+	"test":              {ReceiverRegExp},
 	// Array.prototype
 	"push":          {ReceiverArray},
 	"pop":           {ReceiverArray},
@@ -69,6 +73,9 @@ var methodReceivers = map[string][]Receiver{
 	"splice":        {ReceiverArray},
 	"flat":          {ReceiverArray},
 	"flatMap":       {ReceiverArray},
+	// Number.prototype
+	"toFixed":        {ReceiverNumber},
+	"toLocaleString": {ReceiverNumber},
 	// Object.prototype
 	"hasOwnProperty":       {ReceiverObject},
 	"propertyIsEnumerable": {ReceiverObject},
@@ -99,6 +106,10 @@ func Receivers(name string) []Receiver {
 func Classify(typeText string) Receiver {
 	t := strings.ToLower(typeText)
 	switch {
+	case strings.Contains(t, "regexp"):
+		return ReceiverRegExp
+	case strings.Contains(t, "number"):
+		return ReceiverNumber
 	case strings.Contains(t, "promise") || strings.Contains(t, "thenable"):
 		return ReceiverPromise
 	case strings.Contains(t, "string"):

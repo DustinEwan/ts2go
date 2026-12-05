@@ -8,6 +8,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -145,6 +146,7 @@ type emitter struct {
 	hoistedFuncs   map[*hir.Expr]string
 	hoistedNumeric map[*hir.Expr]bool
 	stringifyVars  map[string]*hir.Expr
+	predeclared    map[string]bool
 	deadStringify  map[string]bool
 	chainBatchVar  string
 	batchChains    map[string]*hir.Expr
@@ -189,6 +191,7 @@ func EmitWithMap(p *mir.Program) ([]byte, map[string]source.Span, error) {
 		hoistedNumeric: make(map[*hir.Expr]bool),
 		stringifyVars:  make(map[string]*hir.Expr),
 		deadStringify:  make(map[string]bool),
+		predeclared:    make(map[string]bool),
 		batchChains:    make(map[string]*hir.Expr),
 		batchArrays:    make(map[string]bool),
 		literalVars:    make(map[string]string),
@@ -333,11 +336,16 @@ func walkEmittedHostCalls(s *hir.Stmt, visit func(*hir.Expr)) {
 	var nested []*hir.Expr
 	if s.Init != nil {
 		nested = append(nested, s.Init.Expr)
+		nested = append(nested, s.Init.Assignments...)
 	}
 	if s.ForOfInit != nil {
 		nested = append(nested, s.ForOfInit.Expr)
+		nested = append(nested, s.ForOfInit.Assignments...)
 	}
 	for _, expr := range append([]*hir.Expr{s.Expr, s.Condition, s.Update, s.Right}, nested...) {
+		walkEmittedHostCallExpr(expr, visit)
+	}
+	for _, expr := range s.Assignments {
 		walkEmittedHostCallExpr(expr, visit)
 	}
 	for _, b := range []*hir.Block{s.Body, s.Else, s.Try, s.Finally} {
@@ -801,11 +809,17 @@ func (e *emitter) goValueType(symbol string) string {
 func (e *emitter) bindParams(params []*hir.Param) {
 	for i, p := range params {
 		name := e.valueName(p.Symbol, p.Name)
-		line := fmt.Sprintf("%s := tsgo.Arg(args, %d)", name, i)
-		if e.numericSymbols[p.Symbol] {
-			line = fmt.Sprintf("%s := tsgo.Num(tsgo.Arg(args, %d))", name, i)
+		decl := ":="
+		if e.predeclared[name] {
+			decl = "="
+		}
+		line := fmt.Sprintf("%s %s tsgo.Arg(args, %d)", name, decl, i)
+		if p.Rest {
+			line = fmt.Sprintf("%s %s tsgo.ArrayFromValues(args[%d:])", name, decl, i)
+		} else if e.numericSymbols[p.Symbol] {
+			line = fmt.Sprintf("%s %s tsgo.Num(tsgo.Arg(args, %d))", name, decl, i)
 		} else if p.Init != nil {
-			line = fmt.Sprintf("%s := tsgo.Arg(args, %d); if tsgo.StrictEqual(%s, tsgo.Undefined) { %s = %s }", name, i, name, name, e.expr(p.Init))
+			line = fmt.Sprintf("%s %s tsgo.Arg(args, %d); if tsgo.StrictEqual(%s, tsgo.Undefined) { %s = %s }", name, decl, i, name, name, e.expr(p.Init))
 		}
 		e.line("%s", line)
 		// Go rejects unused locals; parameters may be unused in TypeScript.
@@ -991,6 +1005,11 @@ func (e *emitter) emitMain() {
 			switch stmt.Kind {
 			case hir.StmtExpression, hir.StmtIf, hir.StmtWhile, hir.StmtDoWhile, hir.StmtFor, hir.StmtSwitch, hir.StmtThrow, hir.StmtReturn, hir.StmtImport:
 				e.statement(stmt)
+			case hir.StmtVariable:
+				for _, assignment := range stmt.Assignments {
+					e.loc(assignment.Span)
+					e.line("_ = %s", e.expr(assignment))
+				}
 			}
 		}
 	}
@@ -1018,9 +1037,34 @@ func (e *emitter) emitBlock(b *hir.Block) {
 	if b == nil {
 		return
 	}
+	previous := e.predeclared
+	declared := make(map[string]bool, len(previous)+len(b.Statements))
+	for name := range previous {
+		declared[name] = true
+	}
+	e.predeclared = declared
+	local := make(map[string]bool, len(b.Statements))
+	for _, s := range b.Statements {
+		if s == nil || s.Kind != hir.StmtVariable {
+			continue
+		}
+		for _, d := range s.Decls {
+			if d == nil || d.Name == "" {
+				continue
+			}
+			name := e.valueName(d.Symbol, d.Name)
+			if local[name] {
+				continue
+			}
+			e.line("var %s %s", name, e.goValueType(d.Symbol))
+			local[name] = true
+			declared[name] = true
+		}
+	}
 	for _, s := range b.Statements {
 		e.statement(s)
 	}
+	e.predeclared = previous
 }
 
 func (e *emitter) statement(s *hir.Stmt) {
@@ -1033,11 +1077,11 @@ func (e *emitter) statement(s *hir.Stmt) {
 		for _, d := range s.Decls {
 			name := e.valueName(d.Symbol, d.Name)
 			if e.numericSymbols[d.Symbol] {
-				e.line("%s := %s", name, e.numExpr(d.Init))
+				e.line("%s = %s", name, e.numExpr(d.Init))
 				continue
 			}
 			if e.arraySymbols[d.Symbol] {
-				e.line("%s := %s", name, e.arrayInitExpr(d.Init))
+				e.line("%s = %s", name, e.arrayInitExpr(d.Init))
 				continue
 			}
 			value := "tsgo.Undefined"
@@ -1058,10 +1102,18 @@ func (e *emitter) statement(s *hir.Stmt) {
 					value = e.expr(d.Init)
 				}
 			}
-			e.line("%s := %s", name, value)
+			if e.predeclared[name] {
+				e.line("%s = %s", name, value)
+			} else {
+				e.line("%s := %s", name, value)
+			}
 			if e.batchChains[d.Symbol] != nil {
 				e.line("_ = %s", name)
 			}
+		}
+		for _, assignment := range s.Assignments {
+			e.loc(assignment.Span)
+			e.line("_ = %s", e.expr(assignment))
 		}
 	case hir.StmtFunction:
 		if s.Decl == nil {
@@ -1121,9 +1173,12 @@ func (e *emitter) statement(s *hir.Stmt) {
 		e.line("}")
 	case hir.StmtWhile:
 		restoreHoists := e.hoistLoopFunctions(s)
-		label := e.unique("loop")
-		e.registerLabel(label)
-		e.line("%s:", label)
+		label := ""
+		if blockNeedsLabels(s.Body) {
+			label = e.unique("loop")
+			e.registerLabel(label)
+			e.line("%s:", label)
+		}
 		e.line("for tsgo.Truthy(%s) {", e.expr(s.Condition))
 		e.indent++
 		oldBreak, oldCont := e.breakLabel, e.contLabel
@@ -1135,9 +1190,12 @@ func (e *emitter) statement(s *hir.Stmt) {
 		restoreHoists()
 	case hir.StmtDoWhile:
 		restoreHoists := e.hoistLoopFunctions(s)
-		label := e.unique("loop")
-		e.registerLabel(label)
-		e.line("%s:", label)
+		label := ""
+		if blockNeedsLabels(s.Body) {
+			label = e.unique("loop")
+			e.registerLabel(label)
+			e.line("%s:", label)
+		}
 		e.line("for {")
 		e.indent++
 		oldBreak, oldCont := e.breakLabel, e.contLabel
@@ -1331,9 +1389,12 @@ func (e *emitter) emitContinue() {
 
 func (e *emitter) withFunctionScope(fn func()) {
 	control, breakLabel, contLabel := e.control, e.breakLabel, e.contLabel
+	predeclared := e.predeclared
 	e.control, e.breakLabel, e.contLabel = nil, "", ""
+	e.predeclared = make(map[string]bool)
 	fn()
 	e.control, e.breakLabel, e.contLabel = control, breakLabel, contLabel
+	e.predeclared = predeclared
 }
 
 func (e *emitter) withControl(control *syncControl, fn func()) {
@@ -1432,8 +1493,15 @@ func (e *emitter) emitForOfBinding(init *hir.Stmt, value string) {
 		return
 	}
 	if init.Kind == hir.StmtVariable && len(init.Decls) > 0 {
-		d := init.Decls[0]
-		e.line("%s := %s", e.valueName(d.Symbol, d.Name), value)
+		for _, d := range init.Decls {
+			e.line("%s := tsgo.Undefined", e.valueName(d.Symbol, d.Name))
+		}
+		first := init.Decls[0]
+		e.line("%s = %s", e.valueName(first.Symbol, first.Name), value)
+		for _, assignment := range init.Assignments {
+			e.loc(assignment.Span)
+			e.line("_ = %s", e.expr(assignment))
+		}
 		return
 	}
 	if init.Expr != nil {
@@ -1553,6 +1621,9 @@ func (e *emitter) expr(n *hir.Expr) string {
 	case hir.ExprNew:
 		return e.newExpr(n)
 	case hir.ExprArray:
+		if hasSpread(n.Elements) {
+			return e.spreadArray(n.Elements)
+		}
 		args := make([]string, 0, len(n.Elements))
 		for _, item := range n.Elements {
 			args = append(args, e.expr(item))
@@ -1567,8 +1638,153 @@ func (e *emitter) expr(n *hir.Expr) string {
 		return e.functionExpression(n)
 	case hir.ExprConditional:
 		return fmt.Sprintf("tsgo.Conditional(func() bool { return tsgo.Truthy(%s) }, func() tsgo.Value { return %s }, func() tsgo.Value { return %s })", e.expr(n.Condition), e.expr(n.WhenTrue), e.expr(n.WhenFalse))
+	case hir.JSRegExpLiteral:
+		return fmt.Sprintf("tsgo.RegExpValue(%s, %s)", strconv.Quote(n.Text), strconv.Quote(n.RegexFlags))
+	case hir.JSRegExpTest:
+		return fmt.Sprintf("tsgo.RegExpTest(%s, %s)", e.expr(n.Object), e.expr(n.Args[0]))
+	case hir.JSOptionalGet:
+		key := "tsgo.Key(" + strconv.Quote(n.Name) + ")"
+		if n.Computed != nil {
+			key = e.expr(n.Computed)
+		}
+		return fmt.Sprintf("tsgo.OptionalGet(%s, %s)", e.expr(n.Object), key)
+	case hir.JSOptionalCall:
+		args := make([]string, 0, len(n.Args))
+		for _, arg := range n.Args {
+			args = append(args, e.expr(arg))
+		}
+		argText := strings.Join(args, ", ")
+		if argText != "" {
+			argText = ", " + argText
+		}
+		return fmt.Sprintf("tsgo.OptionalCall(%s%s)", e.expr(n.Callee), argText)
+	case hir.JSArrayFrom:
+		return "tsgo.ArrayFromValues(tsgo.SpreadValues(" + e.expr(n.Args[0]) + "))"
+	case hir.JSDateNow:
+		return "tsgo.Number(tsgo.NowMillis())"
+	case hir.JSUpdateSource:
+		return "__ts2goUpdateSource"
+	case hir.JSUpdate:
+		source := "__ts2goUpdateSource := " + e.expr(n.Operand.Operand)
+		write := e.expr(n.Left)
+		read := e.expr(n.Operand)
+		if n.Right != nil && (n.Operator == hir.JSPreIncrement || n.Operator == hir.JSPreDecrement) {
+			target := n.Left.Left
+			read = e.expr(target)
+			if target != nil && target.Kind == hir.ExprIdentifier {
+				read = e.identifier(target)
+			}
+		}
+		return "func() tsgo.Value { " + source + "; _ = " + write + "; return " + read + " }()"
 	}
 	return e.binaryExpr(n)
+}
+
+// spreadArgs emits argument text for a call or array literal, expanding every
+// spreadArray lowers an array literal with spread elements to a Go IIFE that
+// appends each iterated value in source order using the shared runtime helper.
+func (e *emitter) spreadArray(items []*hir.Expr) string {
+	var b strings.Builder
+	b.WriteString("func() tsgo.Value { values := []tsgo.Value{}")
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		if item.Kind == hir.JSSpread && item.Operand != nil {
+			b.WriteString("; values = tsgo.SpreadInto(values, " + e.expr(item.Operand) + ")")
+			continue
+		}
+		b.WriteString("; values = append(values, " + e.expr(item) + ")")
+	}
+	b.WriteString("; return tsgo.ArrayFromValues(values) }()")
+	return b.String()
+}
+
+func hasSpread(items []*hir.Expr) bool {
+	for _, item := range items {
+		if item != nil && item.Kind == hir.JSSpread {
+			return true
+		}
+	}
+	return false
+}
+
+// spreadCall lowers a call with spread arguments to a runtime invocation with
+// one flat []tsgo.Value argument list. The callee is evaluated first, then the
+// sources in textual order, exactly once each.
+func (e *emitter) spreadCall(n *hir.Expr) string {
+	callee := n.Callee
+	if callee == nil {
+		return "tsgo.Undefined"
+	}
+	if e.isSpecialCall(n) {
+		return e.genericSpreadCall(n, callee)
+	}
+	var b strings.Builder
+	b.WriteString("func() tsgo.Value { args := []tsgo.Value{}")
+	for _, arg := range n.Args {
+		if arg == nil {
+			continue
+		}
+		if arg.Kind == hir.JSSpread {
+			b.WriteString("; args = tsgo.SpreadInto(args, " + e.expr(arg.Operand) + ")")
+			continue
+		}
+		b.WriteString("; args = append(args, " + e.expr(arg) + ")")
+	}
+	b.WriteString("; ")
+	if callee.Kind == hir.ExprMember && callee.Object != nil {
+		if callee.Computed != nil {
+			b.WriteString("return tsgo.CallMethod(" + e.expr(callee.Object) + ", " + e.expr(callee.Computed) + ", args...) }()")
+		} else {
+			b.WriteString("return tsgo.CallMethod(" + e.expr(callee.Object) + ", " + strconv.Quote(callee.Name) + ", args...) }()")
+		}
+		return b.String()
+	}
+	b.WriteString("return tsgo.Call(" + e.expr(callee) + ", args...) }()")
+	return b.String()
+}
+
+// isSpecialCall reports calls whose emitter path synthesizes a dedicated
+// runtime operation instead of a generic function invocation.
+func (e *emitter) isSpecialCall(n *hir.Expr) bool {
+	if n.HostCall != "" || n.Callee == nil {
+		return true
+	}
+	callee := n.Callee
+	if callee.Kind == hir.ExprIdentifier && e.numericFuncs[callee.Symbol] {
+		return true
+	}
+	if callee.Kind == hir.ExprMember && callee.Object != nil {
+		if _, ok := e.methodFuncs[callee.Object.Type+"."+callee.Name]; ok {
+			return true
+		}
+	}
+	return isPromiseAllCall(n) || isJSONParseCall(n) || isJSONStringifyCall(n)
+}
+
+// genericSpreadCall lowers a spread call through tsgo.Call/tsgo.CallMethod so
+// specialized emitter paths never see a partial argument list.
+func (e *emitter) genericSpreadCall(n *hir.Expr, callee *hir.Expr) string {
+	var b strings.Builder
+	b.WriteString("func() tsgo.Value { args := []tsgo.Value{}")
+	for _, arg := range n.Args {
+		if arg == nil {
+			continue
+		}
+		if arg.Kind == hir.JSSpread {
+			b.WriteString("; args = tsgo.SpreadInto(args, " + e.expr(arg.Operand) + ")")
+			continue
+		}
+		b.WriteString("; args = append(args, " + e.expr(arg) + ")")
+	}
+	b.WriteString("; ")
+	if callee.Kind == hir.ExprMember && callee.Object != nil {
+		b.WriteString("return tsgo.CallMethod(" + e.expr(callee.Object) + ", " + strconv.Quote(callee.Name) + ", args...) }()")
+	} else {
+		b.WriteString("return tsgo.Call(" + e.expr(callee) + ", args...) }()")
+	}
+	return b.String()
 }
 
 func (e *emitter) identifier(n *hir.Expr) string {
@@ -1578,6 +1794,8 @@ func (e *emitter) identifier(n *hir.Expr) string {
 		return "tsgo.Undefined"
 	case "TS2GO_TIMERS":
 		return "tsgo.Timers"
+	case "Date":
+		return "tsgo.Date"
 	case "TS2GO_CONFORMANCE":
 		return "tsgo.Conformance"
 	case "TS2GO_CANCELLATION":
@@ -1945,6 +2163,9 @@ func (e *emitter) chain2Parts(n *hir.Expr) (*hir.Expr, *hir.Expr, *hir.Expr, boo
 }
 
 func (e *emitter) call(n *hir.Expr) string {
+	if hasSpread(n.Args) {
+		return e.spreadCall(n)
+	}
 	args := make([]string, 0, len(n.Args))
 	for _, a := range n.Args {
 		args = append(args, e.expr(a))
@@ -1966,7 +2187,12 @@ func (e *emitter) call(n *hir.Expr) string {
 		}
 		return fmt.Sprintf("%s.%s(%s)", host, name, argList)
 	}
-	if callee.Kind == hir.ExprIdentifier && callee.Text == "String" && len(n.Args) == 1 && isNumericType(n.Args[0].Type) {
+	if callee.Kind == hir.ExprMember && callee.Object != nil && callee.Object.Kind == hir.ExprIdentifier &&
+		callee.Object.Text == "Date" && callee.Name == "now" && len(n.Args) == 0 {
+		return "tsgo.Number(tsgo.NowMillis())"
+	}
+	if callee.Kind == hir.ExprIdentifier && callee.Text == "String" && len(n.Args) == 1 && isNumericType(n.Args[0].Type) &&
+		n.Args[0].Kind != hir.JSOptionalGet && n.Args[0].Kind != hir.JSOptionalCall && n.Args[0].Kind != hir.JSNullish {
 		return "tsgo.NumberString(" + e.numExpr(n.Args[0]) + ")"
 	}
 	if callee.Kind == hir.ExprIdentifier && e.numericFuncs[callee.Symbol] && isNumericType(n.Type) {
@@ -2190,6 +2416,8 @@ func (e *emitter) functionExpression(n *hir.Expr) string {
 	var b strings.Builder
 	b.WriteString("tsgo.Func(func(this tsgo.Value, args ...tsgo.Value) tsgo.Value {")
 	e.indent++
+	previous := e.predeclared
+	e.predeclared = make(map[string]bool)
 	var body strings.Builder
 	old := e.out
 	e.out = body
@@ -2202,6 +2430,7 @@ func (e *emitter) functionExpression(n *hir.Expr) string {
 	}
 	body = e.out
 	e.out = old
+	e.predeclared = previous
 	e.indent--
 	b.WriteString(body.String())
 	b.WriteString("})")
@@ -2228,8 +2457,11 @@ func (e *emitter) binaryExpr(n *hir.Expr) string {
 	if n.Kind == hir.JSUnaryMinus && n.Operand != nil && isNumericType(n.Operand.Type) {
 		return "tsgo.Number(-" + e.numExpr(n.Operand) + ")"
 	}
-	if n.Kind == hir.JSNot && n.Operand != nil && e.numericSafe(n.Operand) {
-		return "tsgo.Bool(!(" + e.boolExpr(n.Operand) + "))"
+	if n.Kind == hir.JSNot && n.Operand != nil {
+		if e.numericSafe(n.Operand) {
+			return "tsgo.Bool(!(" + e.boolExpr(n.Operand) + "))"
+		}
+		return "tsgo.Bool(!tsgo.Truthy(" + e.expr(n.Operand) + "))"
 	}
 	op, ok := e.p.Op(n.Kind)
 	if !ok {
@@ -2238,7 +2470,7 @@ func (e *emitter) binaryExpr(n *hir.Expr) string {
 	left := e.expr(n.Left)
 	right := e.expr(n.Right)
 	switch n.Kind {
-	case hir.JSLogicalAnd, hir.JSLogicalOr:
+	case hir.JSLogicalAnd, hir.JSLogicalOr, hir.JSNullish:
 		return fmt.Sprintf("tsgo.%s(func() tsgo.Value { return %s }, func() tsgo.Value { return %s })", op, left, right)
 	case hir.JSNot:
 		return "tsgo.Bool(tsgo." + op + "(" + e.expr(n.Operand) + "))"

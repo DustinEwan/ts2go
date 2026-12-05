@@ -15,6 +15,10 @@ func builtinMember(v Value, name string) (Value, bool) {
 		if fn, ok := stringMethod(v.units, name); ok {
 			return fn, true
 		}
+	case KindNumber:
+		if fn, ok := numberMethod(v.num, name); ok {
+			return fn, true
+		}
 	case KindArray:
 		if fn, ok := arrayMethod(v.array, name); ok {
 			return fn, true
@@ -363,6 +367,10 @@ func stringMethod(units []uint16, name string) (Value, bool) {
 		}), true
 	case "valueOf", "toString":
 		return Native(func(_ ...Value) Value { return StringFromUTF16(units) }), true
+	case "match":
+		return Native(func(args ...Value) Value {
+			return stringMatch(units, Arg(args, 0))
+		}), true
 	}
 	return Undefined, false
 }

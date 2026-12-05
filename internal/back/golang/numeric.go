@@ -102,6 +102,9 @@ func detectNumericSymbols(p *hir.Program) map[string]bool {
 		for _, expr := range []*hir.Expr{s.Expr, s.Condition, s.Update, s.Right} {
 			we(expr)
 		}
+		for _, expr := range s.Assignments {
+			we(expr)
+		}
 		walkBlock(s.Body, out, we)
 		walkBlock(s.Else, out, we)
 		walkBlock(s.Try, out, we)
@@ -731,11 +734,13 @@ func (e *emitter) numExpr(n *hir.Expr) string {
 			}
 		}
 		if n.Callee != nil && n.Callee.Kind == hir.ExprIdentifier && e.numericFuncs[n.Callee.Symbol] {
-			args := make([]string, 0, len(n.Args))
-			for _, arg := range n.Args {
-				args = append(args, e.numExpr(arg))
+			if !hasSpread(n.Args) {
+				args := make([]string, 0, len(n.Args))
+				for _, arg := range n.Args {
+					args = append(args, e.numExpr(arg))
+				}
+				return fmt.Sprintf("%s(%s)", e.valueName(n.Callee.Symbol, n.Callee.Name)+"__num", strings.Join(args, ", "))
 			}
-			return fmt.Sprintf("%s(%s)", e.valueName(n.Callee.Symbol, n.Callee.Name)+"__num", strings.Join(args, ", "))
 		}
 	}
 	return "tsgo.Num(" + e.expr(n) + ")"

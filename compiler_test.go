@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dusti/ts2go/internal/cli"
+	"github.com/dusti/ts2go/internal/frontend/tsapi"
 	"github.com/dusti/ts2go/internal/testutil/golden"
 	nodeoracle "github.com/dusti/ts2go/internal/testutil/node"
 )
@@ -216,5 +217,284 @@ func TestSourcemapSidecar(t *testing.T) {
 		if m.Source != "main.ts" || m.SourceLine <= 0 || m.SourceColumn <= 0 || m.GeneratedLine <= 0 {
 			t.Fatalf("invalid mapping: %+v", m)
 		}
+	}
+}
+
+func TestTemplatesAndCompoundAssignmentCompile(t *testing.T) {
+	if _, err := tsapi.New(); err != nil {
+		t.Skipf("tsapi unavailable: %v", err)
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain unavailable")
+	}
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "ts2go.json"), `{"entry":"main.ts","outDir":"build","module":"example.com/ts2go/syntax","strict":true}`)
+	writeTestFile(t, filepath.Join(project, "main.ts"), "declare function print(value: string): void;\n"+
+		"const value = 2;\n"+
+		"const s = `a${value}b`;\n"+
+		"let result = \"start\";\n"+
+		"const text = \"!\";\n"+
+		"result += text;\n"+
+		"const obj = { key: 2 };\n"+
+		"obj.key += 3;\n"+
+		"function wrap(v: string): string { return `outer ${`inner ${v}`} tail`; }\n"+
+		"print(s); print(wrap(\"v\")); print(result); print(String(obj.key));\n")
+	out := filepath.Join(project, "build")
+	if code := cli.Run([]string{"build", project, "-o", out, "-m", "example.com/ts2go/syntax"}); code != 0 {
+		t.Fatalf("build failed with code %d", code)
+	}
+	generated, err := os.ReadFile(filepath.Join(out, "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(generated), "tsgo.Add(") {
+		t.Fatalf("generated Go does not use JS string/add semantics:\n%s", generated)
+	}
+	stdout, stderr, code := runCommand(t, filepath.Join(out, "app"))
+	if code != 0 {
+		t.Fatalf("generated binary exited %d\nstderr:\n%s", code, stderr)
+	}
+	want := "a2b\nouter inner v tail\nstart!\n5\n"
+	if string(stdout) != want {
+		t.Fatalf("stdout mismatch: got %q, want %q", stdout, want)
+	}
+}
+
+func TestSpreadArgumentsAndElementsCompile(t *testing.T) {
+	if _, err := tsapi.New(); err != nil {
+		t.Skipf("tsapi unavailable: %v", err)
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain unavailable")
+	}
+	nodeoracle.RequirePinned(t)
+	src := "declare function print(value: string): void;\n" +
+		"function record(first: number, ...rest: number[]): string {\n" +
+		"  return JSON.stringify([first, ...rest]);\n" +
+		"}\n" +
+		"const values: number[] = [2, 3];\n" +
+		"let evaluations = 0;\n" +
+		"function source(): number[] { evaluations += 1; return values; }\n" +
+		"print(record(1, ...source(), 4));\n" +
+		"print(String(evaluations));\n" +
+		"print(JSON.stringify([0, ...source(), 5]));\n" +
+		"print(JSON.stringify([...values, ...values]));\n"
+	js := "function record(first, ...rest) { return JSON.stringify([first, ...rest]); }\n" +
+		"const values = [2, 3];\n" +
+		"let evaluations = 0;\n" +
+		"function source() { evaluations += 1; return values; }\n" +
+		"console.log(record(1, ...source(), 4));\n" +
+		"console.log(String(evaluations));\n" +
+		"console.log(JSON.stringify([0, ...source(), 5]));\n" +
+		"console.log(JSON.stringify([...values, ...values]));\n"
+
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "ts2go.json"), `{"entry":"main.ts","outDir":"build","module":"example.com/ts2go/spread","strict":true}`)
+	writeTestFile(t, filepath.Join(project, "main.ts"), src)
+	out := filepath.Join(project, "build")
+	if code := cli.Run([]string{"build", project, "-o", out, "-m", "example.com/ts2go/spread"}); code != 0 {
+		t.Fatalf("build failed with code %d", code)
+	}
+	goOut, goErr, code := runCommand(t, filepath.Join(out, "app"))
+	if code != 0 {
+		t.Fatalf("generated binary exited %d\nstderr:\n%s", code, goErr)
+	}
+	oracle := nodeoracle.RunScript(t, js)
+	if oracle.ExitCode != 0 {
+		t.Fatalf("Node oracle exited %d\nstderr:\n%s", oracle.ExitCode, oracle.Stderr)
+	}
+	want := string(oracle.Stdout)
+	if string(goOut) != want {
+		t.Fatalf("stdout mismatch: got %q, want %q", goOut, want)
+	}
+	if want != "[1,2,3,4]\n1\n[0,2,3,5]\n[2,3,2,3]\n" {
+		t.Fatalf("unexpected oracle output %q", want)
+	}
+}
+
+func TestObjectDestructuringCompiles(t *testing.T) {
+	if _, err := tsapi.New(); err != nil {
+		t.Skipf("tsapi unavailable: %v", err)
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain unavailable")
+	}
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "ts2go.json"), `{"entry":"main.ts","outDir":"build","module":"example.com/ts2go/destructure","strict":true}`)
+	writeTestFile(t, filepath.Join(project, "main.ts"),
+		"declare function print(value: string): void;\n"+
+			"const value = { text: \"ok\", sources: [{ key: \"a\", label: \"A\" }, { key: \"b\", label: \"B\" }] };\n"+
+			"function run(): void {\n"+
+			"  const { text, sources } = value;\n"+
+			"  for (const { key, label } of sources) { print(key + label); }\n"+
+			"  print(text);\n"+
+			"}\n"+
+			"run();\n")
+	out := filepath.Join(project, "build")
+	if code := cli.Run([]string{"build", project, "-o", out, "-m", "example.com/ts2go/destructure"}); code != 0 {
+		t.Fatalf("build failed with code %d", code)
+	}
+	stdout, stderr, code := runCommand(t, filepath.Join(out, "app"))
+	if code != 0 {
+		t.Fatalf("generated binary exited %d\nstderr:\n%s", code, stderr)
+	}
+	want := "aA\nbB\nok\n"
+	if string(stdout) != want {
+		t.Fatalf("stdout mismatch: got %q, want %q", stdout, want)
+	}
+}
+
+func TestDateNowAndNumericUpdatesCompile(t *testing.T) {
+	if _, err := tsapi.New(); err != nil {
+		t.Skipf("tsapi unavailable: %v", err)
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain unavailable")
+	}
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "ts2go.json"), `{"entry":"main.ts","outDir":"build","module":"example.com/ts2go/updates","strict":true}`)
+	writeTestFile(t, filepath.Join(project, "main.ts"),
+		"declare function print(value: string): void;\n"+
+			"let i = 1;\n"+
+			"const obj = { n: 2 };\n"+
+			"const items = [3];\n"+
+			"print(String(i++)); print(String(i));\n"+
+			"print(String(++i)); print(String(i));\n"+
+			"print(String(i--)); print(String(--i));\n"+
+			"print(String(obj.n++)); print(String(obj.n));\n"+
+			"print(String(++obj.n)); print(String(obj.n));\n"+
+			"print(String(items[0]++)); print(String(++items[0]));\n"+
+			"const now = Date.now();\n"+
+			"print(typeof now); print(String(now > 0));\n")
+	out := filepath.Join(project, "build")
+	if code := cli.Run([]string{"build", project, "-o", out, "-m", "example.com/ts2go/updates"}); code != 0 {
+		t.Fatalf("build failed with code %d", code)
+	}
+	generated, err := os.ReadFile(filepath.Join(out, "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(generated), "tsgo.NowMillis()") {
+		t.Fatalf("generated Go does not call the Date clock:\n%s", generated)
+	}
+	stdout, stderr, code := runCommand(t, filepath.Join(out, "app"))
+	if code != 0 {
+		t.Fatalf("generated binary exited %d\nstderr:\n%s", code, stderr)
+	}
+	want := "1\n2\n3\n3\n3\n1\n2\n3\n4\n4\n3\n5\nnumber\ntrue\n"
+	if string(stdout) != want {
+		t.Fatalf("stdout mismatch: got %q, want %q", stdout, want)
+	}
+}
+
+func TestRegexNullishAndOptionalChainingCompile(t *testing.T) {
+	if _, err := tsapi.New(); err != nil {
+		t.Skipf("tsapi unavailable: %v", err)
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain unavailable")
+	}
+	nodeoracle.RequirePinned(t)
+	src := `declare function print(value: string): void;
+function maybeNumber(): number | undefined { return undefined; }
+function maybeFunc(): ((x: number) => number) | undefined { return undefined; }
+const pattern = /^[0-9a-fA-F]{20,}$/;
+const flagged = /pattern/im;
+const global = /pattern/g;
+print(String(pattern.test("01234567890123456789")));
+print(String(pattern.test("short")));
+print(String(flagged.test("PATTERN")));
+print(String(global.test("pattern")));
+print(String("hello 123".match(/\d+/) !== null));
+function right(): string { return "right"; }
+print(String(maybeNumber() ?? right()));
+print(String(maybeNumber() ?? right()));
+print(String(maybeNumber() ?? right()));
+const obj = { a: 5 };
+print(String(obj?.a));
+print(String(obj?.["a"]));
+print(String((maybeNumber() as any)?.a));
+print(String((maybeNumber() as any)?.["a"]));
+print(String(maybeFunc()?.(2)));
+`
+	js := `const pattern = /^[0-9a-fA-F]{20,}$/;
+const flagged = /pattern/im;
+const global = /pattern/g;
+console.log(String(pattern.test("01234567890123456789")));
+console.log(String(pattern.test("short")));
+console.log(String(flagged.test("PATTERN")));
+console.log(String(global.test("pattern")));
+console.log(String("hello 123".match(/\d+/) !== null));
+function right() { return "right"; }
+console.log(String(undefined ?? right()));
+console.log(String(undefined ?? right()));
+console.log(String(undefined ?? right()));
+const obj = { a: 5 };
+console.log(String(obj?.a));
+console.log(String(obj?.["a"]));
+console.log(String(undefined?.a));
+console.log(String(undefined?.["a"]));
+console.log(String(undefined?.(2)));
+`
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "ts2go.json"), `{"entry":"main.ts","outDir":"build","module":"example.com/ts2go/syntax2","strict":true}`)
+	writeTestFile(t, filepath.Join(project, "main.ts"), src)
+	out := filepath.Join(project, "build")
+	if code := cli.Run([]string{"build", project, "-o", out, "-m", "example.com/ts2go/syntax2"}); code != 0 {
+		t.Fatalf("build failed with code %d", code)
+	}
+	goOut, goErr, code := runCommand(t, filepath.Join(out, "app"))
+	if code != 0 {
+		t.Fatalf("generated binary exited %d\nstderr:\n%s", code, goErr)
+	}
+	oracle := nodeoracle.RunScript(t, js)
+	if oracle.ExitCode != 0 {
+		t.Fatalf("Node oracle exited %d\nstderr:\n%s", oracle.ExitCode, oracle.Stderr)
+	}
+	if string(goOut) != string(oracle.Stdout) {
+		t.Fatalf("stdout mismatch\ngo:   %q\nnode: %q", goOut, oracle.Stdout)
+	}
+}
+
+func TestCallbackCanReferenceLaterBinding(t *testing.T) {
+	if _, err := tsapi.New(); err != nil {
+		t.Skipf("tsapi unavailable: %v", err)
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain unavailable")
+	}
+	src := `declare function print(value: string): void;
+function sync(): string {
+  const later = () => "sync-ok";
+  const run = (fn: () => void) => fn();
+  let result = "";
+  run(() => { result = later(); });
+  return result;
+}
+async function asyncFn(): Promise<string> {
+  await Promise.resolve(1);
+  const later = () => "async-ok";
+  const run = (fn: () => void) => fn();
+  let result = "";
+  run(() => { result = later(); });
+  return result;
+}
+print(sync());
+asyncFn().then((value) => print(value));
+`
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "ts2go.json"), `{"entry":"main.ts","outDir":"build","module":"example.com/ts2go/forwardref","strict":true}`)
+	writeTestFile(t, filepath.Join(project, "main.ts"), src)
+	out := filepath.Join(project, "build")
+	if code := cli.Run([]string{"build", project, "-o", out, "-m", "example.com/ts2go/forwardref"}); code != 0 {
+		t.Fatalf("build failed with code %d", code)
+	}
+	goOut, goErr, code := runCommand(t, filepath.Join(out, "app"))
+	if code != 0 {
+		t.Fatalf("generated binary exited %d\nstderr:\n%s", code, goErr)
+	}
+	want := "sync-ok\nasync-ok\n"
+	if string(goOut) != want {
+		t.Fatalf("stdout mismatch: got %q, want %q", goOut, want)
 	}
 }

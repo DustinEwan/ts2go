@@ -112,3 +112,23 @@ func iteratorStateNext(state *iteratorState) Value {
 	Throw(TypeError("value is not iterable"))
 	return Undefined
 }
+
+// SpreadInto appends every value of iterable in iteration order to values.
+// It uses the same iterator protocol as generated for-of loops and evaluates
+// the iterable exactly once, at the call site in generated code.
+func SpreadInto(values []Value, iterable Value) []Value {
+	iterator := NewIterator(iterable)
+	for {
+		result := IteratorNext(iterator)
+		if IteratorDone(result) {
+			return values
+		}
+		values = append(values, IteratorValue(result))
+	}
+}
+
+// SpreadValues returns the iterable's values as a flat slice for Go's
+// variadic call and array construction syntax.
+func SpreadValues(iterable Value) []Value {
+	return SpreadInto(nil, iterable)
+}

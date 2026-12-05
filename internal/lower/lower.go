@@ -40,7 +40,11 @@ var runtimeOps = map[string]string{
 	hir.JSGreaterEqual:  "GreaterEqual",
 	hir.JSLogicalAnd:    "LogicalAnd",
 	hir.JSLogicalOr:     "LogicalOr",
-	hir.JSNot:           "Not",
+	hir.JSNullish:       "NullishCoalesce",
+	hir.JSOptionalGet:   "OptionalGet",
+	hir.JSOptionalCall:  "OptionalCall",
+	hir.JSRegExpLiteral: "RegExpValue",
+	hir.JSRegExpTest:    "RegExpTest",
 	hir.JSUnaryPlus:     "UnaryPlus",
 	hir.JSUnaryMinus:    "UnaryMinus",
 	hir.JSBitNot:        "BitNot",
@@ -600,6 +604,9 @@ func walkStmt(s *hir.Stmt, visit func(symbol, fallback string)) {
 	}
 	for _, d := range append([]*hir.Decl{s.Decl}, s.Decls...) {
 		walkDecl(d, visit)
+	}
+	for _, expr := range s.Assignments {
+		walkExpr(expr, visit)
 	}
 	walkExpr(s.Expr, visit)
 	walkExpr(s.Condition, visit)

@@ -98,7 +98,11 @@ func walkStmts(s *hir.Stmt, visitExpr func(*hir.Expr), visitDecl func(*hir.Decl)
 		walkDecl(s.Decl, visitExpr, visitDecl)
 	}
 	walkStmts(s.Init, visitExpr, visitDecl)
+	walkStmts(s.ForOfInit, visitExpr, visitDecl)
 	for _, e := range []*hir.Expr{s.Expr, s.Condition, s.Update, s.Right} {
+		walkExprs(e, visitExpr)
+	}
+	for _, e := range s.Assignments {
 		walkExprs(e, visitExpr)
 	}
 	for _, b := range []*hir.Block{s.Body, s.Else, s.Try, s.Finally} {

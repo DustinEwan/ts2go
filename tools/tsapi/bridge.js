@@ -128,6 +128,15 @@ function serialize(sourceFile, checker, node, ctx) {
       out.kind = 'NumericLiteral';
       set('text', node.text);
       break;
+    case ts.SyntaxKind.RegularExpressionLiteral:
+      out.kind = 'RegularExpressionLiteral';
+      {
+        const literal = String(node.getText(sourceFile));
+        const slash = literal.lastIndexOf('/');
+        set('text', literal.slice(1, slash));
+        set('regexFlags', literal.slice(slash + 1));
+      }
+      break;
     case ts.SyntaxKind.BigIntLiteral:
       out.kind = 'Unsupported';
       set('text', node.text);
@@ -166,11 +175,17 @@ function serialize(sourceFile, checker, node, ctx) {
       out.kind = 'Unary';
       const full = text();
       const operand = node.operand ? node.operand.getText(sourceFile) : '';
-      set('operator', (operand && full.endsWith(operand) ? full.slice(0, full.length - operand.length) : (ts.tokenToString(node.operator) || '')).trim());
+      const raw = operand && full.endsWith(operand) ? full.slice(0, full.length - operand.length) : (ts.tokenToString(node.operator) || '');
+      set('operator', node.operator === ts.SyntaxKind.MinusToken && raw === '--' ? '--' :
+        (operand && full.endsWith(operand) ? raw : (ts.tokenToString(node.operator) || '')).trim());
       child('operand', node.operand);
       set('prefix', true);
       break;
     }
+    case ts.SyntaxKind.VoidExpression:
+      // `void expr` discards the result; keep the expression so async work
+      // still starts and its callbacks still run.
+      return serialize(sourceFile, checker, node.expression, ctx);
     case ts.SyntaxKind.TypeOfExpression:
       out.kind = 'Unary';
       set('operator', 'typeof');
@@ -205,6 +220,7 @@ function serialize(sourceFile, checker, node, ctx) {
       out.kind = 'Call';
       child('callee', node.expression);
       children('arguments', node.arguments);
+      set('optional', !!node.questionDotToken);
       break;
     case ts.SyntaxKind.NewExpression:
       out.kind = 'New';
@@ -216,12 +232,14 @@ function serialize(sourceFile, checker, node, ctx) {
       child('object', node.expression);
       set('name', node.name.text);
       set('computed', false);
+      set('optional', !!node.questionDotToken);
       break;
     case ts.SyntaxKind.ElementAccessExpression:
       out.kind = 'Member';
       child('object', node.expression);
       child('computedExpression', node.argumentExpression);
       set('computed', true);
+      set('optional', !!node.questionDotToken);
       break;
     case ts.SyntaxKind.ArrayLiteralExpression:
       out.kind = 'ArrayLiteral';
@@ -239,11 +257,29 @@ function serialize(sourceFile, checker, node, ctx) {
       break;
     case ts.SyntaxKind.ShorthandPropertyAssignment:
       out.kind = 'ShorthandPropertyAssignment';
+      // checker.getSymbolAtLocation on the shorthand node can yield a fresh
+      // symbol distinct from the declaration's; resolve the identifier once
+      // and stamp both nodes with the same ID.
+      const shorthandSymbol = symbolOf(node.name, checker, ctx);
+      const declaration = node.name.symbol && node.name.symbol.valueDeclaration;
+      const declarationSymbol = declaration && declaration.kind === ts.SyntaxKind.VariableDeclaration ?
+        symbolOf(declaration.name, checker, ctx) : null;
+      const binding = declarationSymbol || shorthandSymbol;
+      set('symbol', binding);
       child('nameNode', node.name);
+      if (binding && out.nameNode) out.nameNode.symbol = binding;
+      break;
+    case ts.SyntaxKind.GetAccessor:
+    case ts.SyntaxKind.SetAccessor:
+      out.kind = 'Method';
+      child('nameNode', node.name);
+      children('parameters', node.parameters);
+      child('body', node.body);
+      out.modifiers = [ts.SyntaxKind[node.kind]];
+      if (node.type) set('typeText', node.type.getText(sourceFile));
       break;
     case ts.SyntaxKind.MethodDeclaration:
     case ts.SyntaxKind.Constructor:
-    case ts.SyntaxKind.ConstructorDeclaration:
     case ts.SyntaxKind.FunctionExpression:
     case ts.SyntaxKind.ArrowFunction:
       out.kind = (node.kind === ts.SyntaxKind.MethodDeclaration || node.kind === ts.SyntaxKind.Constructor || node.kind === ts.SyntaxKind.ConstructorDeclaration) ? 'Method' : 'FunctionExpression';
@@ -443,6 +479,13 @@ function serialize(sourceFile, checker, node, ctx) {
       out.kind = 'Unsupported';
       set('text', 'export =');
       break;
+    case ts.SyntaxKind.TemplateHead:
+    case ts.SyntaxKind.TemplateMiddle:
+    case ts.SyntaxKind.TemplateTail:
+      out.kind = 'StringLiteral';
+      set('text', node.text);
+      set('raw', true);
+      break;
     case ts.SyntaxKind.TemplateExpression:
       out.kind = 'Template';
       child('head', node.head);
@@ -472,7 +515,12 @@ function serialize(sourceFile, checker, node, ctx) {
     case ts.SyntaxKind.BindingElement:
       out.kind = 'BindingElement';
       child('nameNode', node.name);
+      if (node.propertyName) set('imported', node.propertyName.text);
       child('initializer', node.initializer);
+      if (node.dotDotDotToken) set('rest', true);
+      else if (node.propertyName && node.propertyName.kind !== ts.SyntaxKind.Identifier &&
+               node.propertyName.kind !== ts.SyntaxKind.StringLiteral &&
+               node.propertyName.kind !== ts.SyntaxKind.NumericLiteral) set('computed', true);
       break;
     case ts.SyntaxKind.EmptyStatement:
       out.kind = 'Empty';

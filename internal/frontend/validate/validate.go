@@ -103,8 +103,9 @@ var namespaceMembers = map[string]map[string]bool{
 		"abs": true, "ceil": true, "floor": true, "max": true,
 		"min": true, "pow": true, "round": true, "sqrt": true,
 	},
+	"Date":    {"now": true},
 	"JSON":    {"parse": true, "stringify": true},
-	"Array":   {"isArray": true},
+	"Array":   {"isArray": true, "from": true},
 	"String":  {"fromCharCode": true, "raw": true},
 	"console": {"log": true, "error": true, "warn": true, "info": true},
 	"Promise": {"resolve": true, "reject": true, "all": true, "race": true},
@@ -246,6 +247,43 @@ func (w *walker) declare(n *frontendast.Node, kind DeclKind) {
 	}
 }
 
+// bindingElements validates an object binding pattern, returning its elements
+// in source order. Only plain identifier bindings and explicit source keys are
+// accepted; defaults, rest, and nested patterns stay unsupported.
+func (w *walker) bindingElements(n *frontendast.Node, context string, code string) []*frontendast.Node {
+	if n == nil || n.Kind != "ObjectPattern" {
+		return nil
+	}
+	var elements []*frontendast.Node
+	for _, element := range n.Elements {
+		if element == nil || element.Kind != "BindingElement" {
+			if element != nil {
+				w.fail(code, element, "%s binding element %q is unsupported", context, element.Kind)
+			}
+			continue
+		}
+		name := declarationName(element)
+		if name == nil || name.Kind != "Identifier" {
+			w.fail(code, element, "%s binding requires an identifier property", context)
+			continue
+		}
+		if element.Rest {
+			w.fail(code, element, "rest bindings are unsupported in %s", context)
+			continue
+		}
+		if element.Computed {
+			w.fail(code, element, "computed source keys are unsupported in %s", context)
+			continue
+		}
+		if element.Initializer != nil {
+			w.fail(code, element, "default values are unsupported in %s", context)
+			continue
+		}
+		elements = append(elements, element)
+	}
+	return elements
+}
+
 func (w *walker) statement(n *frontendast.Node) {
 	if n == nil {
 		return
@@ -255,11 +293,16 @@ func (w *walker) statement(n *frontendast.Node) {
 		if n.DeclarationList != nil {
 			for _, d := range n.DeclarationList.Declarations {
 				name := declarationName(d)
-				if name != nil && (name.Kind == "ObjectPattern" || name.Kind == "ArrayPattern") {
+				if name != nil && name.Kind == "ArrayPattern" {
 					w.fail("TSG1001", name, "destructuring declarations are unsupported")
 					continue
 				}
-				w.declare(name, DeclVariable)
+				for _, element := range w.bindingElements(name, "declaration", "TSG1001") {
+					w.declare(declarationName(element), DeclVariable)
+				}
+				if name == nil || name.Kind != "ObjectPattern" {
+					w.declare(name, DeclVariable)
+				}
 				if d.Initializer != nil {
 					w.expression(d.Initializer)
 				}
@@ -453,11 +496,16 @@ func (w *walker) statement(n *frontendast.Node) {
 		case "VariableDeclarationList":
 			for _, d := range n.Left.Declarations {
 				name := declarationName(d)
-				if name != nil && (name.Kind == "ObjectPattern" || name.Kind == "ArrayPattern") {
+				if name != nil && name.Kind == "ArrayPattern" {
 					w.fail("TSG1002", name, "destructuring for-of bindings are unsupported")
 					return
 				}
-				w.declare(name, DeclVariable)
+				for _, element := range w.bindingElements(name, "for-of", "TSG1002") {
+					w.declare(declarationName(element), DeclVariable)
+				}
+				if name == nil || name.Kind != "ObjectPattern" {
+					w.declare(name, DeclVariable)
+				}
 			}
 		case "Identifier":
 			w.expression(n.Left)
@@ -495,10 +543,6 @@ func (w *walker) statement(n *frontendast.Node) {
 
 func (w *walker) parameters(params []*frontendast.Node) {
 	for _, p := range params {
-		if p.Rest {
-			w.fail("TSG1001", p, "rest parameters are unsupported")
-			continue
-		}
 		name := declarationName(p)
 		if name != nil && (name.Kind == "ObjectPattern" || name.Kind == "ArrayPattern") {
 			w.fail("TSG1001", name, "destructured parameters are unsupported")
@@ -516,7 +560,7 @@ func (w *walker) expression(n *frontendast.Node) {
 		return
 	}
 	switch n.Kind {
-	case "NumericLiteral", "StringLiteral", "BooleanLiteral", "NullLiteral", "UndefinedLiteral":
+	case "NumericLiteral", "StringLiteral", "BooleanLiteral", "NullLiteral", "UndefinedLiteral", "RegularExpressionLiteral":
 	case "Identifier":
 		name := nodeName(n)
 		if name == "this" && !w.class && !w.method {
@@ -548,17 +592,29 @@ func (w *walker) expression(n *frontendast.Node) {
 		}
 	case "Binary":
 		switch n.Operator {
-		case "+", "-", "*", "/", "%", "**", "===", "!==", "==", "!=", "<", "<=", ">", ">=", "&&", "||",
-			"&", "|", "^", "<<", ">>", ">>>":
+		case "+", "-", "*", "/", "%", "**", "===", "!==", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "??",
+			"&", "|", "^", "<<", ">>", ">>>", "+=":
 		case "=":
 			w.expression(n.Left)
 		default:
 			w.fail("TSG1002", n, "binary operator %q is unsupported", n.Operator)
 			return
 		}
+		if n.Operator == "+=" && !compoundAddTarget(n.Left) {
+			w.fail("TSG1002", n, "compound assignment %q requires an identifier or a side-effect-free member target", n.Operator)
+			return
+		}
 		w.expression(n.Left)
 		w.expression(n.Right)
 	case "Unary":
+		if n.Operator == "++" || n.Operator == "--" {
+			if !updateTarget(n.Operand) {
+				w.fail("TSG1002", n, "%s requires an identifier or a side-effect-free member target", n.Operator)
+				return
+			}
+			w.expression(n.Operand)
+			return
+		}
 		switch n.Operator {
 		case "!", "-", "+", "~", "typeof":
 		default:
@@ -599,11 +655,7 @@ func (w *walker) expression(n *frontendast.Node) {
 		w.member(n)
 	case "ArrayLiteral":
 		for _, e := range n.Elements {
-			if e.Kind == "Spread" {
-				w.fail("TSG1001", e, "spread elements are unsupported")
-				continue
-			}
-			w.expression(e)
+			w.spreadExpression(e)
 		}
 	case "ObjectLiteral":
 		for _, p := range n.Properties {
@@ -637,8 +689,18 @@ func (w *walker) expression(n *frontendast.Node) {
 		}
 		w.exitFunction()
 	case "Template":
-		w.fail("TSG1001", n, "template expressions are unsupported; use string concatenation")
-	case "Spread", "ObjectPattern", "ArrayPattern":
+		w.expression(n.Head)
+		for _, span := range n.Spans {
+			if span == nil || span.Kind != "TemplateSpan" {
+				w.fail("TSG1001", span, "unsupported template span")
+				continue
+			}
+			w.expression(span.Expression)
+			w.expression(span.Literal)
+		}
+	case "TemplateSpan":
+		w.fail("TSG1001", n, "unsupported template span")
+	case "ObjectPattern", "ArrayPattern":
 		w.fail("TSG1001", n, "%s is unsupported", n.Kind)
 	case "Unsupported":
 		// The TS bridge serializes `export default value` as an Unsupported
@@ -664,6 +726,34 @@ func (w *walker) expression(n *frontendast.Node) {
 		w.fail("TSG1001", n, "expression kind %q is unsupported (%s)", n.Kind, n.OriginalKind)
 	}
 }
+
+// compoundAddTarget accepts references that can be read and written twice
+// without re-evaluating side effects: identifiers, this, and member chains
+// with literal computed keys.
+func compoundAddTarget(n *frontendast.Node) bool {
+	if n == nil {
+		return false
+	}
+	switch n.Kind {
+	case "Identifier", "This":
+		return true
+	case "Member":
+		if !compoundAddTarget(n.Object) {
+			return false
+		}
+		if !n.Computed {
+			return true
+		}
+		key := n.ComputedExpr
+		return key != nil && (key.Kind == "NumericLiteral" || key.Kind == "StringLiteral")
+	}
+	return false
+}
+
+// updateTarget accepts assignment targets that can be read and written without
+// re-evaluating side effects: identifiers and member chains rooted at an
+// identifier with literal computed keys.
+func updateTarget(n *frontendast.Node) bool { return compoundAddTarget(n) }
 
 // helperName reports the compiler-visible runtime helper a node refers to.
 // Closed helpers are callable only directly; reflection on the value is
@@ -736,10 +826,6 @@ func (w *walker) member(n *frontendast.Node) {
 // values remain dynamic; only ambient namespace globals are restricted to the
 // allowlist above.
 func (w *walker) memberName(n *frontendast.Node) {
-	if n.Optional {
-		w.fail("TSG1001", n, "optional member access is unsupported")
-		return
-	}
 	if n.Computed {
 		if ns := namespaceOf(n.Object); ns != "" {
 			w.fail("TSG1001", n, "computed member access on namespace %q is unsupported", ns)
@@ -778,6 +864,18 @@ func (w *walker) hasDeclaredMethod(name string) bool {
 	return false
 }
 
+// isRegexReceiver reports whether a member receiver is a regex literal or a
+// value whose declared TypeScript type is RegExp.
+func isRegexReceiver(n *frontendast.Node) bool {
+	for n != nil && (n.Kind == "Parenthesized" || n.Kind == "TypeWrapper") {
+		n = n.Expression
+	}
+	if n == nil {
+		return false
+	}
+	return n.Kind == "RegularExpressionLiteral" || strings.Contains(strings.ToLower(n.Type), "regexp")
+}
+
 func (w *walker) call(n *frontendast.Node) {
 	callee := n.Callee
 	if callee == nil {
@@ -785,13 +883,20 @@ func (w *walker) call(n *frontendast.Node) {
 		return
 	}
 	for _, a := range n.Arguments {
-		if a.Kind == "Spread" {
-			w.fail("TSG1001", a, "spread arguments are unsupported")
-			continue
-		}
-		w.expression(a)
+		w.spreadExpression(a)
 	}
 
+	if n.Optional {
+		if callee.Kind == "Member" {
+			w.member(callee)
+			if callee.Computed {
+				w.fail("TSG1001", n, "optional computed call is unsupported")
+			}
+			return
+		}
+		w.expression(callee)
+		return
+	}
 	if callee.Kind == "Member" {
 		if callee.Computed {
 			w.expression(callee.Object)
@@ -800,6 +905,12 @@ func (w *walker) call(n *frontendast.Node) {
 			return
 		}
 		w.member(callee)
+		if callee.Name == "test" && isRegexReceiver(callee.Object) {
+			if len(n.Arguments) != 1 {
+				w.fail("TSG3002", callee, "RegExp.test requires exactly one argument")
+			}
+			return
+		}
 		if ns := namespaceOf(callee.Object); ns == "" {
 			typeText := ""
 			if callee.Object != nil {
@@ -848,4 +959,22 @@ func (w *walker) call(n *frontendast.Node) {
 			w.fail("TSG3001", callee, "global function %q is unsupported", name)
 		}
 	}
+}
+
+// spreadExpression validates the source of a spread element exactly once.
+// HIR and the backend lower it into an iterable expansion; other uses of
+// Spread nodes stay unsupported.
+func (w *walker) spreadExpression(n *frontendast.Node) {
+	if n == nil {
+		return
+	}
+	if n.Kind == "Spread" {
+		if n.Expression == nil {
+			w.fail("TSG1001", n, "spread without operand")
+			return
+		}
+		w.expression(n.Expression)
+		return
+	}
+	w.expression(n)
 }

@@ -141,6 +141,8 @@ func (b *Builder) expr(n *ast.Node) *Expr {
 		e = &Expr{Kind: ExprString, Text: n.Text}
 	case "BooleanLiteral":
 		e = &Expr{Kind: ExprBool, Text: n.Text}
+	case "RegularExpressionLiteral":
+		e = &Expr{Kind: JSRegExpLiteral, Text: n.Text, RegexFlags: n.RegexFlags}
 	case "NullLiteral":
 		e = &Expr{Kind: ExprNull}
 	case "Identifier":
@@ -153,19 +155,23 @@ func (b *Builder) expr(n *ast.Node) *Expr {
 	case "This":
 		e = &Expr{Kind: ExprThis}
 	case "Binary":
+		if n.Operator == "+=" {
+			return b.compoundAdd(n)
+		}
 		kind, ok := BinaryKind(n.Operator)
 		if !ok {
 			return nil
 		}
 		e = &Expr{Kind: kind, Operator: n.Operator, Left: b.expr(n.Left), Right: b.expr(n.Right)}
 	case "Unary":
+		if kind, ok := UpdateKind(n.Operator, n.Prefix); ok {
+			return b.update(n, kind)
+		}
 		kind, ok := UnaryKind(n.Operator)
 		if !ok {
 			return nil
 		}
 		e = &Expr{Kind: kind, Operator: n.Operator, Operand: b.expr(n.Operand)}
-	case "Parenthesized", "TypeWrapper":
-		return b.expr(n.Expression)
 	case "Conditional":
 		e = &Expr{
 			Kind:      ExprConditional,
@@ -174,11 +180,33 @@ func (b *Builder) expr(n *ast.Node) *Expr {
 			WhenFalse: b.expr(n.WhenFalse),
 		}
 	case "Call":
-		e = &Expr{Kind: ExprCall, Callee: b.expr(n.Callee)}
+		if isArrayFromCall(n) {
+			return b.exprWithType(&Expr{Kind: JSArrayFrom, Args: []*Expr{b.expr(n.Arguments[0])}}, n, "unknown[]")
+		}
+		if isDateNowCall(n) {
+			return b.exprWithType(&Expr{Kind: JSDateNow}, n, "number")
+		}
+		if isRegExpTestCall(n) {
+			return b.exprWithType(&Expr{
+				Kind:   JSRegExpTest,
+				Object: b.expr(n.Callee.Object),
+				Args:   []*Expr{b.expr(n.Arguments[0])},
+			}, n, "boolean")
+		}
+		callee := b.expr(n.Callee)
+		if n.Optional {
+			e = &Expr{Kind: JSOptionalCall, Callee: callee}
+		} else {
+			e = &Expr{Kind: ExprCall, Callee: callee}
+		}
 		if n.Callee != nil && n.Callee.Kind == "Identifier" && strings.HasPrefix(n.Callee.Text, "__ts2goHost_") {
 			e.HostCall = strings.TrimPrefix(n.Callee.Text, "__ts2goHost_")
 		}
 		for _, arg := range n.Arguments {
+			if arg != nil && arg.Kind == "Spread" {
+				e.Args = append(e.Args, b.spreadExpr(arg.Expression))
+				continue
+			}
 			e.Args = append(e.Args, b.expr(arg))
 		}
 	case "New":
@@ -186,11 +214,21 @@ func (b *Builder) expr(n *ast.Node) *Expr {
 		for _, arg := range n.Arguments {
 			e.Args = append(e.Args, b.expr(arg))
 		}
+	case "Parenthesized", "TypeWrapper":
+		return b.expr(n.Expression)
 	case "Member":
-		e = &Expr{Kind: ExprMember, Object: b.expr(n.Object), Name: n.Name, Computed: b.expr(n.ComputedExpr)}
+		kind := ExprMember
+		if n.Optional {
+			kind = JSOptionalGet
+		}
+		e = &Expr{Kind: kind, Object: b.expr(n.Object), Name: n.Name, Computed: b.expr(n.ComputedExpr)}
 	case "ArrayLiteral":
 		e = &Expr{Kind: ExprArray}
 		for _, item := range n.Elements {
+			if item != nil && item.Kind == "Spread" {
+				e.Elements = append(e.Elements, b.spreadExpr(item.Expression))
+				continue
+			}
 			e.Elements = append(e.Elements, b.expr(item))
 		}
 	case "ObjectLiteral":
@@ -203,6 +241,9 @@ func (b *Builder) expr(n *ast.Node) *Expr {
 			value := prop.Initializer
 			if prop.Kind == "ShorthandPropertyAssignment" {
 				value = prop.NameNode
+				if value != nil && prop.Symbol != "" {
+					value.Symbol = prop.Symbol
+				}
 			}
 			e.Props = append(e.Props, Property{
 				Name:     name,
@@ -221,11 +262,151 @@ func (b *Builder) expr(n *ast.Node) *Expr {
 		}
 		e = &Expr{Kind: ExprFunction, Async: n.HasModifier("AsyncKeyword"), Params: b.params(n.Parameters), Body: body}
 	case "Template":
-		e = &Expr{Kind: ExprString, Text: ""}
+		return b.template(n)
 	default:
 		e = &Expr{Kind: "Unsupported", Text: n.Text}
 	}
 	return b.exprWithType(e, n, defaultTypeFor(n.Kind))
+}
+
+// spreadExpr wraps the spread source in an explicit JS.Spread operation so
+// the backend can expand it exactly once into a runtime argument list.
+func (b *Builder) spreadExpr(n *ast.Node) *Expr {
+	if n == nil {
+		return nil
+	}
+	return b.exprWithType(&Expr{Kind: JSSpread, Operand: b.expr(n), Span: n.Span()}, n, declaredType(n))
+}
+
+// template lowers a template literal to a left-associative chain of JS.Add
+// operations over its cooked literal segments and substitution expressions.
+func (b *Builder) template(n *ast.Node) *Expr {
+	var parts []*Expr
+	if n.Head != nil {
+		parts = append(parts, b.expr(n.Head))
+	}
+	for _, span := range n.Spans {
+		parts = append(parts, b.expr(span.Expression))
+		if span.Literal != nil && span.Literal.Text != "" {
+			parts = append(parts, b.expr(span.Literal))
+		}
+	}
+	var out *Expr
+	for _, part := range parts {
+		if part == nil {
+			continue
+		}
+		if out == nil {
+			out = part
+			continue
+		}
+		out = &Expr{Kind: JSAdd, Operator: "+", Left: out, Right: part, Type: "string"}
+	}
+	if out == nil {
+		out = &Expr{Kind: ExprString, Text: ""}
+	}
+	return b.exprWithType(out, n, "string")
+}
+
+// compoundAdd lowers `left += right` to `left = left + right`. The left
+// expression is built twice so the read and write operands are independent.
+func (b *Builder) compoundAdd(n *ast.Node) *Expr {
+	if n.Left == nil || n.Right == nil {
+		return &Expr{Kind: "Unsupported", Text: n.Text}
+	}
+	left := b.expr(n.Left)
+	read := b.expr(n.Left)
+	if left == nil || read == nil {
+		return &Expr{Kind: "Unsupported", Text: n.Text}
+	}
+	sum := &Expr{Kind: JSAdd, Operator: "+", Left: read, Right: b.expr(n.Right), Type: "string"}
+	return b.exprWithType(&Expr{Kind: JSAssign, Operator: "=", Left: left, Right: sum}, n, "unknown")
+}
+
+// isArrayFromCall recognizes Array.from(iterable) with exactly one argument.
+func isArrayFromCall(n *ast.Node) bool {
+	if n == nil || n.Kind != "Call" || len(n.Arguments) != 1 || n.Callee == nil ||
+		n.Callee.Kind != "Member" || n.Callee.Computed || n.Callee.Name != "from" {
+		return false
+	}
+	obj := n.Callee.Object
+	for obj != nil && (obj.Kind == "Parenthesized" || obj.Kind == "TypeWrapper") {
+		obj = obj.Expression
+	}
+	return obj != nil && obj.Kind == "Identifier" && nodeName(obj) == "Array"
+}
+
+// isDateNowCall recognizes the closed Date.now() call shape.
+func isDateNowCall(n *ast.Node) bool {
+	if n == nil || n.Kind != "Call" || len(n.Arguments) != 0 || n.Callee == nil ||
+		n.Callee.Kind != "Member" || n.Callee.Computed || n.Callee.Name != "now" {
+		return false
+	}
+	obj := n.Callee.Object
+	for obj != nil && (obj.Kind == "Parenthesized" || obj.Kind == "TypeWrapper") {
+		obj = obj.Expression
+	}
+	return obj != nil && obj.Kind == "Identifier" && nodeName(obj) == "Date"
+}
+
+// isRegExpTestCall recognizes test() calls whose receiver is a regex literal
+// or a value annotated as RegExp. Only the closed deterministic regex subset
+// is lowered; the validator rejects other receivers.
+func isRegExpTestCall(n *ast.Node) bool {
+	if n == nil || n.Kind != "Call" || len(n.Arguments) != 1 || n.Callee == nil ||
+		n.Callee.Computed || n.Callee.Name != "test" {
+		return false
+	}
+	obj := n.Callee.Object
+	for obj != nil && (obj.Kind == "Parenthesized" || obj.Kind == "TypeWrapper") {
+		obj = obj.Expression
+	}
+	if obj == nil {
+		return false
+	}
+	return obj.Kind == "RegularExpressionLiteral" || strings.Contains(strings.ToLower(obj.Type), "regexp")
+}
+
+// update lowers `target++`, `target--`, `++target`, and `--target` to JS
+// numeric reads and assignments. The read operand is built once; the write
+// assignment and the expression result both reference that same operand. A
+// postfix expression yields the original value, a prefix expression the
+// assigned value. The emitter guards the read side to avoid re-evaluation.
+func (b *Builder) update(n *ast.Node, kind string) *Expr {
+	target := n.Operand
+	for target != nil && (target.Kind == "Parenthesized" || target.Kind == "TypeWrapper") {
+		target = target.Expression
+	}
+	if target == nil || (target.Kind != "Identifier" && target.Kind != "Member") {
+		return &Expr{Kind: "Unsupported", Text: n.Text}
+	}
+	write := b.expr(target)
+	source := &Expr{Kind: JSUpdateSource, Operand: b.expr(target), Type: "number"}
+	read := source
+	if write == nil || source.Operand == nil {
+		return &Expr{Kind: "Unsupported", Text: n.Text}
+	}
+	sumKind := JSSubtract
+	op := "-"
+	if kind == JSPostIncrement || kind == JSPreIncrement {
+		op = "+"
+		sumKind = JSAdd
+	}
+	updated := &Expr{Kind: JSAssign, Operator: "=", Left: write, Right: &Expr{
+		Kind: sumKind, Operator: op, Left: read, Right: &Expr{Kind: ExprNumber, Text: "1"}, Type: "number",
+	}, Type: "number"}
+	result := read
+	if kind == JSPreIncrement || kind == JSPreDecrement {
+		result = updated
+	}
+	return b.exprWithType(&Expr{
+		Kind:     JSUpdate,
+		Operator: kind,
+		Left:     updated,
+		Right:    result,
+		Operand:  source,
+		Type:     "number",
+	}, n, "number")
 }
 
 func defaultTypeFor(kind string) string {
@@ -282,6 +463,107 @@ func (b *Builder) block(n *ast.Node) *Block {
 	return blk
 }
 
+// bindingAssignments lowers an object binding pattern into assignments that
+// read each property from the source expression. The caller builds the source
+// expression exactly once (e.g. into a loop temporary); every assignment reads
+// that same expression.
+func (b *Builder) bindingAssignments(pattern, source *ast.Node, init *Expr, span source.Span) []*Expr {
+	var assignments []*Expr
+	for _, element := range pattern.Elements {
+		if element == nil || element.Kind != "BindingElement" {
+			continue
+		}
+		name := declarationName(element)
+		key := element.Imported
+		if key == "" {
+			key = nodeName(name)
+		}
+		member := &Expr{
+			Kind:   ExprMember,
+			Name:   key,
+			Object: init,
+			Type:   declaredType(element),
+			Span:   element.Span(),
+		}
+		member.TypeID = b.typeID(member.Type)
+		assignments = append(assignments, &Expr{
+			Kind:     JSAssign,
+			Operator: "=",
+			Left: &Expr{
+				Kind:   ExprIdentifier,
+				Text:   nodeName(name),
+				Symbol: symbolOf(name),
+				Type:   declaredType(element),
+				Span:   element.Span(),
+			},
+			Right: member,
+			Type:  declaredType(element),
+			Span:  element.Span(),
+		})
+	}
+	return assignments
+}
+
+// bindingDeclarations declares the identifiers bound by an object pattern.
+func (b *Builder) bindingDeclarations(pattern *ast.Node, exported bool) []*Decl {
+	var decls []*Decl
+	for _, element := range pattern.Elements {
+		if element == nil || element.Kind != "BindingElement" {
+			continue
+		}
+		name := declarationName(element)
+		decls = append(decls, &Decl{
+			Kind:     DeclVariable,
+			Name:     nodeName(name),
+			Symbol:   symbolOf(name),
+			Type:     declaredType(element),
+			Span:     element.Span(),
+			Exported: exported,
+		})
+	}
+	return decls
+}
+
+// forOfBinding lowers a for-of initializer. Object patterns declare the loop
+// value once and bind each property in the loop body through assignments.
+func (b *Builder) forOfBinding(left *ast.Node, right *ast.Node, span source.Span) *Stmt {
+	if left == nil {
+		return nil
+	}
+	if left.Kind != "VariableDeclarationList" {
+		return b.statement(left)
+	}
+	var decls []*Decl
+	var assignments []*Expr
+	for _, d := range left.Declarations {
+		name := declarationName(d)
+		if name == nil || name.Kind != "ObjectPattern" {
+			decls = append(decls, &Decl{
+				Kind:   DeclVariable,
+				Name:   nodeName(name),
+				Symbol: symbolOf(name),
+				Type:   declaredType(d),
+				Span:   d.Span(),
+			})
+			continue
+		}
+		loopValue := &Decl{
+			Kind: DeclVariable,
+			Name: "__ts2goLoopValue",
+			Type: declaredType(name),
+			Span: d.Span(),
+		}
+		decls = append(decls, loopValue)
+		decls = append(decls, b.bindingDeclarations(name, false)...)
+		init := &Expr{Kind: ExprIdentifier, Text: loopValue.Name, Span: d.Span()}
+		assignments = append(assignments, b.bindingAssignments(name, right, init, d.Span())...)
+	}
+	if len(decls) == 0 {
+		return nil
+	}
+	return &Stmt{Kind: StmtVariable, Span: span, Decls: decls, Assignments: assignments, Decl: decls[0]}
+}
+
 func (b *Builder) statement(n *ast.Node) *Stmt {
 	if n == nil {
 		return nil
@@ -292,14 +574,22 @@ func (b *Builder) statement(n *ast.Node) *Stmt {
 		s.Kind = StmtVariable
 		if n.DeclarationList != nil {
 			for _, d := range n.DeclarationList.Declarations {
+				name := declarationName(d)
+				exported := n.HasModifier("ExportKeyword") || n.HasModifier("DefaultKeyword")
+				if name != nil && name.Kind == "ObjectPattern" {
+					init := b.expr(d.Initializer)
+					s.Decls = append(s.Decls, b.bindingDeclarations(name, exported)...)
+					s.Assignments = append(s.Assignments, b.bindingAssignments(name, d.Initializer, init, d.Span())...)
+					continue
+				}
 				decl := &Decl{
 					Kind:     DeclVariable,
-					Name:     nodeName(declarationName(d)),
-					Symbol:   symbolOf(declarationName(d)),
+					Name:     nodeName(name),
+					Symbol:   symbolOf(name),
 					Type:     declaredType(d),
 					Init:     b.expr(d.Initializer),
 					Span:     d.Span(),
-					Exported: n.HasModifier("ExportKeyword") || n.HasModifier("DefaultKeyword"),
+					Exported: exported,
 				}
 				s.Decls = append(s.Decls, decl)
 			}
@@ -414,10 +704,7 @@ func (b *Builder) statement(n *ast.Node) *Stmt {
 	case "ForOf":
 		s.Kind = StmtForOf
 		s.Await = n.Await
-		s.ForOfInit = b.statement(n.Left)
-		if n.Left != nil && n.Left.Kind == "VariableDeclarationList" {
-			s.ForOfInit = b.statement(&ast.Node{Kind: "VariableStatement", DeclarationList: n.Left, File: n.File, Line: n.Line, Column: n.Column, Pos: n.Pos, End: n.End})
-		}
+		s.ForOfInit = b.forOfBinding(n.Left, n.Right, s.Span)
 		s.Right = b.expr(n.Right)
 		s.Body = b.block(n.Body)
 	case "Try":

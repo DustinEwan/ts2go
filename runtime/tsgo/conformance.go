@@ -15,6 +15,20 @@ import (
 // declared host functions, so no approximation of the full JavaScript
 // built-ins is emitted.
 
+// NowMillis reports wall-clock milliseconds since the Unix epoch. The clock is
+// a host/runtime facility: generated code never reads the system clock
+// directly, and hosts can substitute it for deterministic execution.
+var NowMillis = func() float64 { return float64(time.Now().UnixMilli()) }
+
+// SetNowMillis installs the clock used by Date.now. Passing nil restores the
+// default wall-clock implementation.
+func SetNowMillis(clock func() float64) {
+	if clock == nil {
+		clock = func() float64 { return float64(time.Now().UnixMilli()) }
+	}
+	NowMillis = clock
+}
+
 // RegExpMatch reports whether pattern matches text. Only a deterministic
 // subset of JavaScript regular expressions is accepted: literals, ., classes,
 // escapes, anchors, groups, alternation, and the quantifiers *, +, ?, {n,m}.

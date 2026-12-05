@@ -39,6 +39,24 @@ func codes(r validate.Result) string {
 	return strings.Join(out, ",")
 }
 
+func TestSpreadArgumentsAndElementsAreSupported(t *testing.T) {
+	src := `
+declare function print(value: string): void;
+const values: number[] = [2, 3];
+const merged: number[] = [1, ...values, 4];
+let calls = 0;
+function source(): number[] { calls += 1; return values; }
+function join(values: number[]): string { return values.join(","); }
+print(join([1, ...source(), 4]));
+print(String(calls));
+print(JSON.stringify(merged));
+`
+	r := validate.Validate(snapshot(t, src), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("unexpected diagnostics: %s", r.Diagnostics.Render(nil))
+	}
+}
+
 func TestValidUtilitiesSubset(t *testing.T) {
 	r := validate.Validate(snapshot(t, `
 declare function print(value: string): void;
@@ -163,6 +181,134 @@ const x = s.length + a[0];`},
 	}
 }
 
+func TestTemplatesAndCompoundAssignmentAccepted(t *testing.T) {
+	r := validate.Validate(snapshot(t, "declare function print(value: string): void;\n"+
+		"const x = 1;\n"+
+		"const s = `a${x}b`;\n"+
+		"let result = \"start\";\n"+
+		"const text = \"!\";\n"+
+		"result += text;\n"+
+		"const obj = { key: 2 };\n"+
+		"obj.key += 3;\n"+
+		"const items = [1];\n"+
+		"items[0] += 4;\n"+
+		"function wrap(v: string): string { return `outer ${`inner ${v}`} tail`; }\n"+
+		"print(s + result + wrap(\"v\") + String(obj.key));\n"), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("unexpected diagnostics: %s", r.Diagnostics.Render(nil))
+	}
+}
+
+func TestDateNowAccepted(t *testing.T) {
+	r := validate.Validate(snapshot(t, "declare function print(value: string): void;\nconst now: number = Date.now();\nprint(String(now));\n"), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("unexpected diagnostics: %s", r.Diagnostics.Render(nil))
+	}
+}
+
+func TestDateMembersFailClosed(t *testing.T) {
+	for _, src := range []string{"const x = Date.parse('2020-01-01');", "const x = Date.now.call(null);"} {
+		r := validate.Validate(snapshot(t, src), "main.ts")
+		if !strings.Contains(codes(r), "TSG3002") {
+			t.Fatalf("want TSG3002 for %q, got %s: %s", src, codes(r), r.Diagnostics.Render(nil))
+		}
+	}
+}
+
+func TestNumericUpdateExpressionsAccepted(t *testing.T) {
+	r := validate.Validate(snapshot(t, `
+declare function print(value: string): void;
+let i = 1;
+const obj = { n: 2 };
+const items = [3];
+i++; i--; ++i; --i;
+const before = i++;
+const after = ++i;
+obj.n++; --obj.n;
+items[0]++; ++items[0];
+print(String(before + after + obj.n + items[0]));
+`), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("unexpected diagnostics: %s", r.Diagnostics.Render(nil))
+	}
+}
+
+func TestUnsupportedUpdateTargetsFailClosed(t *testing.T) {
+	for _, src := range []string{
+		"function f() { return { n: 1 }; } f().n++;",
+		"let i = 0; const k = 'x'; ++({ x: 1 }[k]);",
+		"let i = 0; (i + 1)++;",
+	} {
+		r := validate.Validate(snapshot(t, src), "main.ts")
+		if !strings.Contains(codes(r), "TSG1002") {
+			t.Fatalf("want TSG1002 for %q, got %s: %s", src, codes(r), r.Diagnostics.Render(nil))
+		}
+	}
+}
+
+func TestUnsupportedCompoundAssignmentsFailClosed(t *testing.T) {
+	for _, src := range []string{
+		"let n = 1; n -= 1;",
+		"let n = 1; n *= 2;",
+		"function f() { return { k: 1 }; } f().k += 1;",
+	} {
+		r := validate.Validate(snapshot(t, src), "main.ts")
+		if !strings.Contains(codes(r), "TSG1002") {
+			t.Fatalf("want TSG1002 for %q, got %s: %s", src, codes(r), r.Diagnostics.Render(nil))
+		}
+	}
+}
+
+func TestObjectDestructuringAccepted(t *testing.T) {
+	src := `
+declare function print(value: string): void;
+const value = { text: "ok", sources: [{ key: "a", label: "A" }] };
+const { text, sources } = value;
+for (const { key, label } of sources) { print(key + label); }
+print(text);
+`
+	r := validate.Validate(snapshot(t, src), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("unexpected diagnostics: %s", r.Diagnostics.Render(nil))
+	}
+	for _, name := range []string{"text", "sources", "key", "label"} {
+		if r.Declarations[nameOfSymbol(t, r, name)].Name != name {
+			t.Fatalf("missing declaration for %q: %v", name, r.Declarations)
+		}
+	}
+}
+
+func nameOfSymbol(t *testing.T, r validate.Result, name string) string {
+	t.Helper()
+	for symbol, decl := range r.Declarations {
+		if decl.Name == name {
+			return symbol
+		}
+	}
+	t.Fatalf("no declaration for %q: %v", name, r.Declarations)
+	return ""
+}
+
+func TestUnsupportedObjectBindingsFailClosed(t *testing.T) {
+	for _, tt := range []struct{ name, src, code string }{
+		{"array declaration", "const [a] = [1];", "TSG1001"},
+		{"array for-of", "for (const [a] of [[1]]) {}", "TSG1002"},
+		{"rest declaration", "const value: any = {}; const { a, ...rest } = value;", "TSG1001"},
+		{"rest for-of", "const value: any = {}; for (const { a, ...rest } of [value]) {}", "TSG1002"},
+		{"default declaration", "const value: any = {}; const { a = 1 } = value;", "TSG1001"},
+		{"default for-of", "const value: any = {}; for (const { a = 1 } of [value]) {}", "TSG1002"},
+		{"computed declaration", "declare const key: string; const value: any = {}; const { [key]: a } = value;", "TSG1001"},
+		{"computed for-of", "declare const key: string; const value: any = {}; for (const { [key]: a } of [value]) {}", "TSG1002"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := validate.Validate(snapshot(t, tt.src), "main.ts")
+			if !strings.Contains(codes(r), tt.code) {
+				t.Fatalf("want %s, got %s: %s", tt.code, codes(r), r.Diagnostics.Render(nil))
+			}
+		})
+	}
+}
+
 func TestUnsupportedFeaturesFailClosed(t *testing.T) {
 	tests := []struct {
 		name string
@@ -175,7 +321,7 @@ func TestUnsupportedFeaturesFailClosed(t *testing.T) {
 		{"await in parameter default", "async function f(x: number = await Promise.resolve(1)) {}", "TSG4001"},
 		{"await in class field", "class C { v = await Promise.resolve(1); } export {};", "TSG4001"},
 		{"eval", "const x = eval(\"1\");", "TSG3001"},
-		{"destructuring", "const { a } = { a: 1 };", "TSG1001"},
+		{"array destructuring", "const [a] = [1];", "TSG1001"},
 		{"dynamic import", "import(\"x\");", "TSG1004"},
 		{"JSON.parse non-function reviver", "const x = JSON.parse('{}', 1);", "TSG0001"},
 		{"JSON.parse extra argument", "const x = JSON.parse('{}', (key: string, value: any) => value, 3);", "TSG0001"},
@@ -348,5 +494,46 @@ const n: number = 1;
 	}
 	if !thenable["p"] || thenable["n"] {
 		t.Fatalf("thenable classification: %v", thenable)
+	}
+}
+
+func TestRegexNullishAndOptionalSyntaxAccepted(t *testing.T) {
+	src := `
+declare function print(value: string): void;
+declare const a: any;
+declare const b: any;
+declare const key: string;
+const pattern = /^[0-9a-fA-F]{20,}$/;
+const flagged = /pattern/im;
+const global = /pattern/g;
+print(String(pattern.test("01234567890123456789")));
+print(String(flagged.test("PATTERN")));
+print(String(global.test("pattern")));
+print(String("pattern".match(/pattern/i) !== null));
+const coalesced = a ?? b;
+const property = a?.b;
+const indexed = a?.[key];
+const called = a?.(1, 2);
+`
+	r := validate.Validate(snapshot(t, src), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("unexpected diagnostics: %s", r.Diagnostics.Render(nil))
+	}
+}
+
+func TestUnsupportedRegexAndOptionalVariantsFailClosed(t *testing.T) {
+	for _, tt := range []struct{ name, src, code string }{
+		{"regex test on string", `const x = "abc".test("a");`, "TSG0001"},
+		{"regex exec", `const x = /abc/.exec("abc");`, "TSG3002"},
+		{"regex replace on regex", `const x = /abc/.replace("a", "b");`, "TSG0001"},
+		{"optional assignment", `const o: any = {}; o?.a = 1;`, "TSG0001"},
+		{"optional computed method", `const o: any = {}; o?.["a"]();`, "TSG1001"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := validate.Validate(snapshot(t, tt.src), "main.ts")
+			if !strings.Contains(codes(r), tt.code) {
+				t.Fatalf("want %s, got %s: %s", tt.code, codes(r), r.Diagnostics.Render(nil))
+			}
+		})
 	}
 }

@@ -26,6 +26,7 @@ const (
 	ExprConditional = "Conditional"
 	ExprAwait       = "Await"
 
+	JSArrayFrom     = "JS.ArrayFrom"
 	JSAdd           = "JS.Add"
 	JSSubtract      = "JS.Subtract"
 	JSMultiply      = "JS.Multiply"
@@ -54,13 +55,26 @@ const (
 	JSUnsignedShift = "JS.UnsignedRightShift"
 	JSTypeOf        = "JS.TypeOf"
 	JSAssign        = "JS.Assign"
+	JSSpread        = "JS.Spread"
+	JSPostIncrement = "JS.PostIncrement"
+	JSPostDecrement = "JS.PostDecrement"
+	JSPreIncrement  = "JS.PreIncrement"
+	JSPreDecrement  = "JS.PreDecrement"
+	JSUpdate        = "JS.Update"
+	JSDateNow       = "JS.DateNow"
+	JSUpdateSource  = "JS.UpdateSource"
+	JSRegExpLiteral = "JS.RegExpLiteral"
+	JSRegExpTest    = "JS.RegExpTest"
+	JSNullish       = "JS.NullishCoalesce"
+	JSOptionalGet   = "JS.OptionalGet"
+	JSOptionalCall  = "JS.OptionalCall"
 )
 
 var binaryOps = map[string]string{
 	"+": JSAdd, "-": JSSubtract, "*": JSMultiply, "/": JSDivide, "%": JSModulo, "**": JSPower,
 	"===": JSStrictEqual, "!==": JSNotStrictEq, "==": JSLooseEqual, "!=": JSNotLooseEq,
 	"<": JSLess, "<=": JSLessEqual, ">": JSGreater, ">=": JSGreaterEqual,
-	"&&": JSLogicalAnd, "||": JSLogicalOr, "=": JSAssign,
+	"&&": JSLogicalAnd, "||": JSLogicalOr, "??": JSNullish, "=": JSAssign,
 	"&": JSBitAnd, "|": JSBitOr, "^": JSBitXor,
 	"<<": JSLeftShift, ">>": JSRightShift, ">>>": JSUnsignedShift,
 }
@@ -75,38 +89,55 @@ func BinaryKind(op string) (string, bool) { k, ok := binaryOps[op]; return k, ok
 // UnaryKind returns the explicit HIR operation for a TypeScript unary operator.
 func UnaryKind(op string) (string, bool) { k, ok := unaryOps[op]; return k, ok }
 
+// UpdateKind maps a numeric ++/-- operator and its position to the explicit
+// HIR update operation.
+func UpdateKind(op string, prefix bool) (string, bool) {
+	switch {
+	case op == "++" && prefix:
+		return JSPreIncrement, true
+	case op == "++":
+		return JSPostIncrement, true
+	case op == "--" && prefix:
+		return JSPreDecrement, true
+	case op == "--":
+		return JSPostDecrement, true
+	}
+	return "", false
+}
+
 type Type struct {
 	ID   int
 	Name string
 }
 
 type Expr struct {
-	Kind     string
-	Span     source.Span
-	TypeID   int
-	Type     string
-	Symbol   string
-	Text     string
-	Name     string
-	Operator string
-	Async    bool
-	HostCall string
+	Kind       string
+	Span       source.Span
+	TypeID     int
+	Type       string
+	Symbol     string
+	RegexFlags string
+	Text       string
+	Name       string
+	Operator   string
+	Async      bool
+	HostCall   string
 
-	Left      *Expr
-	Right     *Expr
-	Operand   *Expr
-	Object    *Expr
-	Computed  *Expr
-	Callee    *Expr
-	Condition *Expr
-	WhenTrue  *Expr
-	WhenFalse *Expr
-
-	Args     []*Expr
-	Elements []*Expr
-	Props    []Property
-	Params   []*Param
-	Body     *Block
+	Left        *Expr
+	Right       *Expr
+	Operand     *Expr
+	Object      *Expr
+	Computed    *Expr
+	Callee      *Expr
+	Condition   *Expr
+	WhenTrue    *Expr
+	WhenFalse   *Expr
+	Args        []*Expr
+	Elements    []*Expr
+	Props       []Property
+	Params      []*Param
+	Body        *Block
+	SourceIndex int
 }
 
 type Property struct {
@@ -188,17 +219,18 @@ const (
 )
 
 type Stmt struct {
-	Kind      StmtKind
-	Span      source.Span
-	Decl      *Decl
-	Decls     []*Decl
-	Expr      *Expr
-	Condition *Expr
-	Update    *Expr
-	Init      *Stmt
-	Body      *Block
-	Else      *Block
-	Clauses   []*CaseClause
+	Kind        StmtKind
+	Span        source.Span
+	Decl        *Decl
+	Decls       []*Decl
+	Assignments []*Expr
+	Body        *Block
+	Else        *Block
+	Expr        *Expr
+	Condition   *Expr
+	Update      *Expr
+	Init        *Stmt
+	Clauses     []*CaseClause
 
 	// Try statements.
 	Try     *Block

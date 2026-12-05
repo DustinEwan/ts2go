@@ -1,8 +1,8 @@
 package tsgo
 
 // supportedMethodCatalog mirrors the method dispatch implemented by
-// builtinMember, stringMethod, arrayMethod, functionMethod and Promise's
-// hidden methods. It is exported for compiler/runtime parity tests; the
+// builtinMember, stringMethod, arrayMethod, functionMethod, numberMethod and
+// Promise's hidden methods. It is exported for compiler/runtime parity tests; the
 // runtime itself continues to dispatch dynamically.
 func supportedMethodCatalog() map[string][]string {
 	return map[string][]string{
@@ -11,7 +11,7 @@ func supportedMethodCatalog() map[string][]string {
 			"substr", "indexOf", "lastIndexOf", "includes", "startsWith",
 			"endsWith", "split", "replace", "toLowerCase", "toLocaleLowerCase",
 			"toUpperCase", "toLocaleUpperCase", "trim", "trimStart", "trimEnd",
-			"repeat", "concat", "padStart", "padEnd", "toString", "valueOf",
+			"repeat", "concat", "padStart", "padEnd", "match", "toString", "valueOf",
 			"hasOwnProperty", "propertyIsEnumerable",
 		},
 		"array": {
@@ -22,8 +22,9 @@ func supportedMethodCatalog() map[string][]string {
 			"splice", "flat", "flatMap", "valueOf", "hasOwnProperty",
 			"propertyIsEnumerable",
 		},
-		"object":   {"toString", "valueOf", "hasOwnProperty", "propertyIsEnumerable"},
 		"function": {"call", "apply", "bind", "toString", "valueOf", "hasOwnProperty", "propertyIsEnumerable"},
+		"object":   {"toString", "valueOf", "hasOwnProperty", "propertyIsEnumerable"},
+		"number":   {"toFixed", "toLocaleString", "toString", "valueOf", "hasOwnProperty", "propertyIsEnumerable"},
 		"promise":  {"then", "catch", "finally", "toString", "valueOf", "hasOwnProperty", "propertyIsEnumerable"},
 	}
 }

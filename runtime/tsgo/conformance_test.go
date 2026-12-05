@@ -112,6 +112,15 @@ func TestRegExpAndDateConformanceHelpers(t *testing.T) {
 	}
 }
 
+func TestDateNowUsesHostClock(t *testing.T) {
+	previous := tsgo.NowMillis
+	defer tsgo.SetNowMillis(previous)
+	tsgo.SetNowMillis(func() float64 { return 1577934245000 })
+	if got := callHelper(t, tsgo.Date, "now").ToNumber(); got != 1577934245000 {
+		t.Fatalf("Date.now = %v", got)
+	}
+}
+
 func TestEnumerableKeysAndUTF16Boundaries(t *testing.T) {
 	obj := tsgo.NewObject()
 	tsgo.Set(obj, tsgo.String("b"), tsgo.Number(1))

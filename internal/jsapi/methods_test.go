@@ -13,6 +13,7 @@ func TestMethodCatalogParity(t *testing.T) {
 		"string":   jsapi.ReceiverString,
 		"array":    jsapi.ReceiverArray,
 		"object":   jsapi.ReceiverObject,
+		"number":   jsapi.ReceiverNumber,
 		"function": jsapi.ReceiverFunction,
 		"promise":  jsapi.ReceiverPromise,
 	}
@@ -54,7 +55,8 @@ func cataloguedMethods() []string {
 		"forEach", "map", "filter", "some", "every", "find", "findIndex",
 		"findLast", "findLastIndex", "reduce", "reduceRight", "sort", "fill",
 		"copyWithin", "splice", "flat", "flatMap", "hasOwnProperty",
-		"propertyIsEnumerable", "toString", "valueOf", "call", "apply", "bind",
+		"propertyIsEnumerable", "match", "toFixed", "toLocaleString",
+		"toString", "valueOf", "call", "apply", "bind",
 		"then", "catch", "finally",
 	}
 	sort.Strings(all)
@@ -70,6 +72,20 @@ func TestAllowsRejectsUnknownAndWrongReceiver(t *testing.T) {
 	}
 	if !jsapi.Allows("string", "charAt") || !jsapi.Allows("MyClass", "toString") {
 		t.Fatal("supported methods should be allowed")
+	}
+}
+
+func TestOrdinaryExtensionMethodsCatalogued(t *testing.T) {
+	for _, name := range []string{"toFixed", "toLocaleString"} {
+		if !jsapi.Supported(name) || !jsapi.Allows("number", name) {
+			t.Errorf("number.%s is missing from jsapi catalog", name)
+		}
+	}
+	if !jsapi.Supported("match") || !jsapi.Allows("string", "match") {
+		t.Error("string.match is missing from jsapi catalog")
+	}
+	if jsapi.Allows("number", "match") || jsapi.Allows("string", "toFixed") {
+		t.Error("jsapi catalog allows a method on the wrong receiver")
 	}
 }
 
