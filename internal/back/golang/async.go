@@ -99,6 +99,7 @@ func (a *asyncGen) declareThrow() {
 	name := a.names.name("throw")
 	reason := a.names.name("reason")
 	a.e.line("%s := func(%s tsgo.Value) tsgo.Value { %s(%s); return tsgo.Undefined }", name, reason, a.reject, reason)
+	a.e.line("_ = %s", name)
 	a.throwK = name
 }
 
