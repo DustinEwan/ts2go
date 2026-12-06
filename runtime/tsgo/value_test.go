@@ -371,3 +371,12 @@ func TestObjectPropertyOrderAndMutation(t *testing.T) {
 		t.Fatal("builtin method lookup")
 	}
 }
+
+func TestBooleanGlobalFunctionValue(t *testing.T) {
+	if !tsgo.Truthy(tsgo.Call(tsgo.Boolean, tsgo.String("x"))) {
+		t.Fatal("Boolean('x') should be truthy")
+	}
+	if tsgo.Truthy(tsgo.Call(tsgo.Boolean, tsgo.String(""))) {
+		t.Fatal("Boolean('') should be falsy")
+	}
+}

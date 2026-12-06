@@ -1804,6 +1804,8 @@ func (e *emitter) identifier(n *hir.Expr) string {
 		return "tsgo.NaN"
 	case "Infinity":
 		return "tsgo.Infinity"
+	case "Boolean":
+		return "tsgo.Boolean"
 	}
 	value := e.valueName(n.Symbol, name)
 	if e.numericSymbols[n.Symbol] {

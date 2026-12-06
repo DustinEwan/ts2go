@@ -189,6 +189,22 @@ func Load(root string) (Config, error) {
 	return cfg, nil
 }
 
+// isTypeScriptSource reports whether a walked path is a TypeScript input.
+// JavaScript sources count when the project opts in through allowJs: plain
+// Pi extensions ship as .mjs/.cjs, and ts2go compiles them like TypeScript.
+func isTypeScriptSource(rel string) bool {
+	if strings.HasSuffix(rel, ".d.ts") {
+		return false
+	}
+	switch {
+	case strings.HasSuffix(rel, ".ts"), strings.HasSuffix(rel, ".mts"), strings.HasSuffix(rel, ".tsx"):
+		return true
+	case strings.HasSuffix(rel, ".js"), strings.HasSuffix(rel, ".mjs"), strings.HasSuffix(rel, ".cjs"):
+		return true
+	}
+	return false
+}
+
 func isExcluded(rel string, excludes []string) bool {
 	rel = filepath.ToSlash(rel)
 	for _, ex := range excludes {
@@ -246,7 +262,7 @@ func DiscoverInputs(cfg Config) ([]source.Input, error) {
 				}
 				return nil
 			}
-			if !strings.HasSuffix(relSlash, ".ts") || strings.HasSuffix(relSlash, ".d.ts") {
+			if !isTypeScriptSource(relSlash) {
 				return nil
 			}
 			if isExcluded(relSlash, excludes) {

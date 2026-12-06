@@ -257,13 +257,19 @@ function serialize(sourceFile, checker, node, ctx) {
       break;
     case ts.SyntaxKind.ShorthandPropertyAssignment:
       out.kind = 'ShorthandPropertyAssignment';
-      // checker.getSymbolAtLocation on the shorthand node can yield a fresh
-      // symbol distinct from the declaration's; resolve the identifier once
-      // and stamp both nodes with the same ID.
+      // The shorthand's own symbol can be a fresh transient symbol. Stamp
+      // both the property and its identifier with the declaration's symbol
+      // so emitted Go reads the local binding, not a synthetic unused one.
       const shorthandSymbol = symbolOf(node.name, checker, ctx);
-      const declaration = node.name.symbol && node.name.symbol.valueDeclaration;
-      const declarationSymbol = declaration && declaration.kind === ts.SyntaxKind.VariableDeclaration ?
-        symbolOf(declaration.name, checker, ctx) : null;
+      let declarationSymbol = null;
+      try {
+        const target = checker.getShorthandAssignmentValueSymbol
+          ? checker.getShorthandAssignmentValueSymbol(node)
+          : null;
+        if (target) declarationSymbol = symbolID(target, ctx);
+      } catch (_) {
+        // Fall back to the identifier symbol.
+      }
       const binding = declarationSymbol || shorthandSymbol;
       set('symbol', binding);
       child('nameNode', node.name);
@@ -604,7 +610,8 @@ async function main() {
     skipLibCheck: true,
     types: [],
     lib: ['lib.es2020.d.ts'],
-    allowJs: false,
+    allowJs: true,
+    checkJs: false,
   }, request.compilerOptions || {});
 
   if (typeof compilerOptions.target === 'string') {
@@ -714,7 +721,18 @@ async function main() {
   const rootNames = Array.from(files.keys());
   const program = ts.createProgram(rootNames, compilerOptions, host);
   const checker = program.getTypeChecker();
-  const diagnostics = ts.getPreEmitDiagnostics(program).map((d) => diagnosticValue(d, d.file, displayPath));
+  // JavaScript sources are compiled, not type-checked: implicit-any and
+  // member-access diagnostics from .js/.mjs/.cjs files are dropped, matching
+  // checkJs:false. Syntax diagnostics still apply.
+  const isJavaScriptFile = (file) => file && /\.(js|mjs|cjs|jsx)$/i.test(file.fileName || "");
+  const diagnostics = ts.getPreEmitDiagnostics(program)
+    .filter((d) => {
+      if (!d.file || !isJavaScriptFile(d.file)) return true;
+      const code = d.code;
+      // 7xxx/8xxx are type-check diagnostics; 1xxx are syntax.
+      return code < 1000 || code >= 9000;
+    })
+    .map((d) => diagnosticValue(d, d.file, displayPath));
 
   const ctx = { symbolIDs: new Map(), symbols: {}, displayPath };
   const serializedFiles = [];

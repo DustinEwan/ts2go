@@ -325,3 +325,13 @@ func TypeOf(v Value) Value {
 		return String("object")
 	}
 }
+
+// Boolean implements the JavaScript Boolean() global function as a callable
+// tsgo.Value. Passing Boolean itself as a callback (for example to Array.filter)
+// must coerce each argument by JavaScript truthiness.
+var Boolean = Func(func(_ Value, args ...Value) Value {
+	if len(args) == 0 {
+		return Bool(false)
+	}
+	return Bool(Truthy(args[0]))
+})
