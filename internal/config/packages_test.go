@@ -161,6 +161,68 @@ func TestDependencyLocksAreDeterministic(t *testing.T) {
 	}
 }
 
+func TestConfiguredDependencyLockRemoteRejected(t *testing.T) {
+	for _, resolved := range []string{
+		"https://registry.npmjs.org/is-odd/-/is-odd-3.0.1.tgz",
+		"git+https://example.com/is-odd.git",
+		"/opt/node_modules/is-odd/index.js",
+		"node_modules/../../etc/passwd",
+		"vendor/is-odd/index.js",
+		"",
+	} {
+		cfg := Config{Root: t.TempDir(), AutoPackageAliases: true}
+		cfg.DependencyLocks = map[string]DependencyLock{
+			"is-odd": {Specifier: "is-odd", Resolved: resolved},
+		}
+		inputs := []source.Input{{Path: "main.ts", Text: "import isOdd from \"is-odd\";\nconsole.log(isOdd(1));\n"}}
+		if err := ResolvePackageAliases(&cfg, &inputs); err == nil {
+			t.Fatalf("resolved target %q accepted, want fail-closed error", resolved)
+		}
+	}
+}
+
+func TestConfiguredDependencyLockValidatedWithoutAutoAliases(t *testing.T) {
+	cfg := Config{Root: t.TempDir(), AutoPackageAliases: false}
+	cfg.DependencyLocks = map[string]DependencyLock{
+		"is-odd": {Specifier: "is-odd", Resolved: "https://registry.npmjs.org/is-odd/-/is-odd-3.0.1.tgz"},
+	}
+	inputs := []source.Input{{Path: "main.ts", Text: "import isOdd from \"is-odd\";\nconsole.log(isOdd(1));\n"}}
+	if err := ResolvePackageAliases(&cfg, &inputs); err == nil {
+		t.Fatal("remote lock accepted with AutoPackageAliases disabled, want fail-closed error")
+	}
+}
+
+func TestConfiguredDependencyLockLocalAccepted(t *testing.T) {
+	dir := t.TempDir()
+	writePackageFile(t, dir, "node_modules/is-odd/package.json", `{"name":"is-odd","version":"3.0.1","main":"./index.js"}`)
+	writePackageFile(t, dir, "node_modules/is-odd/index.js", "module.exports = function (value) { return value % 2 !== 0; };\n")
+	cfg := Config{Root: dir, AutoPackageAliases: true}
+	cfg.DependencyLocks = map[string]DependencyLock{
+		// Locally resolved pins are accepted; the pin for a package the build
+		// re-resolves is refreshed by the deterministic lock, and the pin for
+		// a package the build does not resolve is preserved.
+		"is-odd":  {Specifier: "is-odd", Resolved: "node_modules/is-odd/index.js"},
+		"is-zero": {Specifier: "is-zero", Resolved: "node_modules/is-zero/index.js"},
+	}
+	inputs := []source.Input{{Path: "main.ts", Text: "import isOdd from \"is-odd\";\nconsole.log(isOdd(1));\n"}}
+	if err := ResolvePackageAliases(&cfg, &inputs); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.DependencyLocks["is-zero"]; !ok {
+		t.Fatalf("configured local lock for an unresolved package was dropped: %v", cfg.DependencyLocks)
+	}
+	lock, ok := cfg.DependencyLocks["is-odd"]
+	if !ok {
+		t.Fatal("missing is-odd lock")
+	}
+	if lock.Resolved != "node_modules/is-odd/index.js" {
+		t.Errorf("is-odd resolved = %q, want the locally resolved target", lock.Resolved)
+	}
+	if len(lock.Digest) != 64 {
+		t.Errorf("is-odd digest = %q, want the deterministic 64-hex digest", lock.Digest)
+	}
+}
+
 func contains(text, prefix string) bool {
 	return len(text) >= len(prefix) && (text == prefix || len(text) > len(prefix) && stringContains(text, prefix))
 }

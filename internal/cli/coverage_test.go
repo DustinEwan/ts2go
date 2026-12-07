@@ -332,6 +332,45 @@ func TestCoverageParityCJSRequireGraphFixture(t *testing.T) {
 	}
 }
 
+func TestCJSIsOddIsNumberCorpusFixture(t *testing.T) {
+	t.Setenv("TS2GO_CACHE_DIR", t.TempDir())
+	result, err := makeCoverageReport([]string{"../../testdata/corpus"}, coverageOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := make(map[string]coverageEntry, len(result.Projects))
+	for _, entry := range result.Projects {
+		byName[entry.Name] = entry
+	}
+	// CJS function-export packages with a require() edge compile clean and
+	// produce locally resolved dependency locks.
+	entry, ok := byName["cjs-is-odd-is-number"]
+	if !ok {
+		t.Fatal("corpus project cjs-is-odd-is-number missing")
+	}
+	if entry.Tier != "B" || len(entry.Codes) != 0 || !entry.Rewritten {
+		t.Fatalf("cjs-is-odd-is-number = %+v, want clean tier B with rewritten requires", entry)
+	}
+}
+
+func TestCoverageParityCJSIsOddIsNumberFixture(t *testing.T) {
+	t.Setenv("TS2GO_COVERAGE_ALLOW_NODE_MISMATCH", "1")
+	result, err := makeCoverageReport([]string{"../../testdata/corpus/cjs-is-odd-is-number"}, coverageOptions{parity: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Projects) != 1 {
+		t.Fatalf("projects = %d, want 1", len(result.Projects))
+	}
+	entry := result.Projects[0]
+	if entry.Tier != "B" || len(entry.Codes) != 0 {
+		t.Fatalf("cjs-is-odd-is-number = %+v, want clean tier B", entry)
+	}
+	if entry.Parity != "pass" {
+		t.Fatalf("parity = %q (%s), want pass", entry.Parity, entry.ParityDetail)
+	}
+}
+
 func TestCoverageBaselineHasModuleInteropProjects(t *testing.T) {
 	data, err := os.ReadFile("../../testdata/coverage/baseline.json")
 	if err != nil {
