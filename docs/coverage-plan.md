@@ -84,7 +84,14 @@ Status: complete for the pinned corpus.
 The fail-closed resolver handles `package.json` `main`/`exports`/`imports`,
 `type: module`, CommonJS interop shapes, extensionless and `.js`-to-`.ts`
 specifiers, directory `index.ts`, JSON imports, and deterministic evaluation
-order. Dynamic `import`, `require`, `import.meta`, `__dirname`, and
+order. JavaScript-only package entries (`.js`/`.cjs`/`.mjs`) resolve through
+Node's default probing order: the TypeScript family is tried first and wins
+when both exist, then the JavaScript entries, including directory index
+probing (`index.ts`, then `index.js`/`index.cjs`/`index.mjs`). When a
+resolved package entry is a JavaScript file, the synthesized program opts
+into `allowJs`; discovery gating for walked inputs stays separate, so
+unrelated project JavaScript still requires an explicit opt-in. Dynamic
+`import`, `require`, `import.meta`, `__dirname`, and
 `__filename` produce precise TSG1004 diagnostics. Dependency locks and their
 digests contribute to artifact identity. Node/jiti `run.js` oracles in the
 corpus compare resolution and side effects without running Node in ordinary
@@ -98,8 +105,11 @@ Compiler-visible runtime helpers cover deterministic timers and shutdown
 drain, cancellation tokens, RegExp/Date subset helpers, UTF-16 boundaries, and
 property-enumeration parity. `Proxy`, `Reflect`, descriptors, getters/setters,
 prototype mutation, full `Intl`, workers, and arbitrary dynamic objects remain
-fail-closed. Pinned-Node oracle tests cover each admitted helper; remaining
-tier-D corpus fixtures are intentional unsupported module forms.
+fail-closed. Resolved JavaScript packages support ES module syntax; the
+CommonJS `exports`/`module` globals inside a JavaScript package entry remain
+fail-closed (TSG3001) until CommonJS semantics land. Pinned-Node oracle tests
+cover each admitted helper; remaining tier-D corpus fixtures are intentional
+unsupported module forms.
 
 ## Deferred consumer-side work
 
