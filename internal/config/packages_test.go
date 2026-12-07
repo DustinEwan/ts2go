@@ -407,24 +407,79 @@ console.log(mainLabel + subLabel + indexLabel + cjsLabel + mjsLabel + bothLabel 
 }
 
 func TestResolvedJavaScriptEntryEnablesAllowJs(t *testing.T) {
-	resolve := func(t *testing.T, entry string) Config {
+	resolve := func(t *testing.T, entry string, compilerOptions map[string]any) Config {
 		t.Helper()
 		dir := t.TempDir()
 		writePackageFile(t, dir, "node_modules/fixture/package.json", `{"name":"fixture","version":"1.0.0","main":"./`+entry+`"}`)
 		writePackageFile(t, dir, "node_modules/fixture/"+entry, "exports.label = \"x\";\n")
-		cfg := Config{Root: dir, AutoPackageAliases: true, CompilerOptions: map[string]any{"allowJs": false}}
+		cfg := Config{Root: dir, AutoPackageAliases: true, CompilerOptions: compilerOptions}
 		inputs := []source.Input{{Path: "main.ts", Text: `import { label } from "fixture"; console.log(label);`}}
 		if err := ResolvePackageAliases(&cfg, &inputs); err != nil {
 			t.Fatal(err)
 		}
+		if text := inputText(inputs, "node_modules/fixture/"+entry); text == "" {
+			t.Errorf("resolved JavaScript entry %s missing from inputs", entry)
+		}
 		return cfg
 	}
-	// An explicit allowJs:false is overridden for resolved JavaScript entries.
+	// Without an explicit opt-out, resolved JavaScript entries turn allowJs on.
 	for _, entry := range []string{"index.js", "index.cjs", "index.mjs"} {
-		cfg := resolve(t, entry)
+		cfg := resolve(t, entry, nil)
 		if allowJs, _ := cfg.CompilerOptions["allowJs"].(bool); !allowJs {
-			t.Errorf("allowJs = %v for %s, want true", cfg.CompilerOptions["allowJs"], entry)
+			t.Fatalf("allowJs = %v, want true after resolving JavaScript entries", cfg.CompilerOptions["allowJs"])
 		}
+	}
+	// An explicit user allowJs:false is respected, not overridden.
+	for _, entry := range []string{"index.js", "index.cjs", "index.mjs"} {
+		cfg := resolve(t, entry, map[string]any{"allowJs": false})
+		if allowJs, _ := cfg.CompilerOptions["allowJs"].(bool); allowJs {
+			t.Errorf("allowJs = %v for %s, want the explicit false preserved", cfg.CompilerOptions["allowJs"], entry)
+		}
+	}
+}
+
+func TestConfiguredJavaScriptAliasEnablesAllowJs(t *testing.T) {
+	dir := t.TempDir()
+	writePackageFile(t, dir, "node_modules/fixture/package.json", `{"name":"fixture","version":"1.0.0","main":"./index.js"}`)
+	writePackageFile(t, dir, "node_modules/fixture/index.js", "exports.label = \"configured\";\n")
+	cfg := Config{Root: dir, AutoPackageAliases: true}
+	if err := AddModuleAliases(&cfg, map[string]string{"fixture": "node_modules/fixture/index.js"}); err != nil {
+		t.Fatal(err)
+	}
+	inputs := []source.Input{{Path: "main.ts", Text: `import { label } from "fixture"; console.log(label);`}}
+	if err := ResolvePackageAliases(&cfg, &inputs); err != nil {
+		t.Fatal(err)
+	}
+	if allowJs, _ := cfg.CompilerOptions["allowJs"].(bool); !allowJs {
+		t.Fatalf("allowJs = %v, want true for a configured JavaScript alias", cfg.CompilerOptions["allowJs"])
+	}
+}
+
+func TestResolveCjsMjsMapToCtsMts(t *testing.T) {
+	dir := t.TempDir()
+	// A .cjs main field probes the sibling .cts TypeScript source first.
+	writePackageFile(t, dir, "node_modules/fixture-cjs/package.json", `{"name":"fixture-cjs","version":"1.0.0","main":"./index.cjs"}`)
+	writePackageFile(t, dir, "node_modules/fixture-cjs/index.cts", "export const cjsLabel = \"cts-wins\";\n")
+	writePackageFile(t, dir, "node_modules/fixture-cjs/index.cjs", "exports.cjsLabel = \"cjs-loses\";\n")
+	// An .mjs exports target probes the sibling .mts TypeScript source first.
+	writePackageFile(t, dir, "node_modules/fixture-mjs/package.json", `{"name":"fixture-mjs","version":"1.0.0","type":"module","exports":"./entry.mjs"}`)
+	writePackageFile(t, dir, "node_modules/fixture-mjs/entry.mts", "export const mjsLabel = \"mts-wins\";\n")
+	writePackageFile(t, dir, "node_modules/fixture-mjs/entry.mjs", "export const mjsLabel = \"mjs-loses\";\n")
+	cfg := Config{Root: dir, AutoPackageAliases: true}
+	inputs := []source.Input{{Path: "main.ts", Text: `import { cjsLabel } from "fixture-cjs"; import { mjsLabel } from "fixture-mjs"; console.log(cjsLabel + mjsLabel);`}}
+	if err := ResolvePackageAliases(&cfg, &inputs); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"fixture-cjs": "node_modules/fixture-cjs/index.cts",
+		"fixture-mjs": "node_modules/fixture-mjs/entry.mts",
+	}
+	if !reflect.DeepEqual(cfg.ModuleAliases, want) {
+		t.Fatalf("aliases = %v, want %v", cfg.ModuleAliases, want)
+	}
+	// TypeScript-family sources are not JavaScript entries: allowJs stays off.
+	if _, ok := cfg.CompilerOptions["allowJs"]; ok {
+		t.Fatalf("allowJs set for TypeScript-family resolution: %v", cfg.CompilerOptions)
 	}
 }
 

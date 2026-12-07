@@ -80,8 +80,9 @@ func checkAliasTarget(root, target string) (string, error) {
 	if rel == ".." || strings.HasPrefix(rel, "../") {
 		return "", fmt.Errorf("target escapes the project root")
 	}
-	if !strings.HasSuffix(rel, ".ts") && !isJavaScriptEntry(rel) {
-		return "", fmt.Errorf("target must be a .ts, .js, .cjs, or .mjs file")
+	if !strings.HasSuffix(rel, ".ts") && !strings.HasSuffix(rel, ".cts") &&
+		!strings.HasSuffix(rel, ".mts") && !isJavaScriptEntry(rel) {
+		return "", fmt.Errorf("target must be a .ts, .cts, .mts, .js, .cjs, or .mjs file")
 	}
 	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {

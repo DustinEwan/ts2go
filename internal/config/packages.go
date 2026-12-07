@@ -73,7 +73,14 @@ func ResolvePackageAliases(cfg *Config, inputs *[]source.Input) error {
 	locks := make(map[string]*DependencyLock)
 	jsEntry := false
 	for _, spec := range collectStaticSpecifiers(*inputs) {
-		if _, exists := cfg.ModuleAliases[spec]; exists {
+		if target, exists := cfg.ModuleAliases[spec]; exists {
+			// A configured alias skips resolution, but a JavaScript alias
+			// target is still an explicit import the program must compile,
+			// so it participates in the allowJs opt-in like a resolved
+			// JavaScript entry.
+			if isJavaScriptEntry(target) {
+				jsEntry = true
+			}
 			continue
 		}
 		rel, lock, _, ok := resolveNodeModuleSpecifier(cfg.Root, spec)
@@ -95,20 +102,21 @@ func ResolvePackageAliases(cfg *Config, inputs *[]source.Input) error {
 			}
 		}
 	}
+	if jsEntry {
+		// Node-default resolution (or a configured alias) may point an import
+		// at a JavaScript file. Discovery gating (allowJs on walked inputs) is
+		// a separate concern and already ran, so unrelated walked JavaScript
+		// stays out of the program; but a resolved entry is an explicit import
+		// target the resolver selected, so the synthesized program opts
+		// JavaScript in deterministically instead of relying on the bridge's
+		// implicit default. An explicit user allowJs:false is respected.
+		ensureAllowJs(cfg)
+	}
 	if len(aliases) == 0 {
 		return nil
 	}
 	if err := AddModuleAliases(cfg, aliases); err != nil {
 		return err
-	}
-	if jsEntry {
-		// Node-default resolution may resolve a package entry to a JavaScript
-		// file. Discovery gating (allowJs on walked inputs) is a separate
-		// concern and already ran, so unrelated walked JavaScript stays out of
-		// the program; but a resolved entry is an explicit import target the
-		// resolver selected, so the synthesized program opts JavaScript in
-		// deterministically instead of relying on the bridge's implicit default.
-		ensureAllowJs(cfg)
 	}
 	present := make(map[string]bool, len(*inputs))
 	for _, in := range *inputs {
@@ -529,6 +537,10 @@ func firstTypeScriptFile(pkgDir, candidate string) (string, bool) {
 	switch {
 	case strings.HasSuffix(candidate, ".js"):
 		attempts = append(attempts, strings.TrimSuffix(abs, ".js")+".ts")
+	case strings.HasSuffix(candidate, ".cjs"):
+		attempts = append(attempts, strings.TrimSuffix(abs, ".cjs")+".cts")
+	case strings.HasSuffix(candidate, ".mjs"):
+		attempts = append(attempts, strings.TrimSuffix(abs, ".mjs")+".mts")
 	case strings.HasSuffix(candidate, ".ts"):
 		attempts = append(attempts, abs)
 	case strings.HasSuffix(candidate, ".json"):
@@ -706,10 +718,15 @@ func cjsModuleSourceText(rel, src string) string {
 }
 
 // ensureAllowJs opts the synthesized program into JavaScript inputs. It is
-// idempotent and safe to call from any resolution pass.
+// idempotent and safe to call from any resolution pass. An explicit user
+// allowJs:false is respected: the user opted JavaScript out, and the
+// fail-closed diagnostics apply to resolved JavaScript entries instead.
 func ensureAllowJs(cfg *Config) {
 	if cfg.CompilerOptions == nil {
 		cfg.CompilerOptions = map[string]any{}
+	}
+	if explicit, ok := cfg.CompilerOptions["allowJs"].(bool); ok && !explicit {
+		return
 	}
 	cfg.CompilerOptions["allowJs"] = true
 }
