@@ -122,6 +122,12 @@ func (a *asyncGen) predeclareBlockVariables(stmts []*hir.Stmt) {
 				continue
 			}
 			name := a.e.valueName(d.Symbol, d.Name)
+			// Top-level bindings live in package-level Go vars; redeclaring
+			// them as entry-closure locals would shadow the vars that other
+			// functions read.
+			if a.topLevel && a.e.packageVars[name] {
+				continue
+			}
 			if a.predeclared[name] {
 				continue
 			}

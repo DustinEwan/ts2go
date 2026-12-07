@@ -75,15 +75,33 @@ func transform(source string) (string, error) {
 	}
 	return 0
 }`
+	// Async main wrappers drain timer turns and microtasks after the exit
+	// check; keep those calls on the success path of the rewritten runner.
+	const asyncOldTail = `}); code != 0 {
+		os.Exit(code)
+	}
+	tsgo.DrainTimerTurns(-1)
+	tsgo.RunMicrotasks()
+}`
+	const asyncNewTail = `}); code != 0 {
+		return code
+	}
+	tsgo.DrainTimerTurns(-1)
+	tsgo.RunMicrotasks()
+	return 0
+}`
 	result := strings.Replace(source, "\t\"os\"\n", "", 1)
 	if !strings.Contains(result, mainSignature) {
 		return "", fmt.Errorf("gohot: generated source has no main function")
 	}
 	result = strings.Replace(result, mainSignature, "func __ts2go_bench_runGenerated() int {", 1)
-	if !strings.Contains(result, oldTail) {
-		return "", fmt.Errorf("gohot: generated source has no expected exit tail")
+	switch {
+	case strings.Contains(result, oldTail):
+		return strings.Replace(result, oldTail, newTail, 1), nil
+	case strings.Contains(result, asyncOldTail):
+		return strings.Replace(result, asyncOldTail, asyncNewTail, 1), nil
 	}
-	return strings.Replace(result, oldTail, newTail, 1), nil
+	return "", fmt.Errorf("gohot: generated source has no expected exit tail")
 }
 
 func templatePath() string {

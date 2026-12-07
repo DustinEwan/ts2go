@@ -147,15 +147,19 @@ type emitter struct {
 	hoistedNumeric map[*hir.Expr]bool
 	stringifyVars  map[string]*hir.Expr
 	predeclared    map[string]bool
-	deadStringify  map[string]bool
-	chainBatchVar  string
-	batchChains    map[string]*hir.Expr
-	batchArrays    map[string]bool
-	literalVars    map[string]string
-	numericScope   bool
-	exportNames    map[string]string
-	wrapperSuffix  map[string]int
-	hostAlias      string
+	// packageVars names the top-level bindings emitted as package-level
+	// Go vars. The async entry closure must not redeclare them as locals:
+	// that would shadow the package var other functions read.
+	packageVars   map[string]bool
+	deadStringify map[string]bool
+	chainBatchVar string
+	batchChains   map[string]*hir.Expr
+	batchArrays   map[string]bool
+	literalVars   map[string]string
+	numericScope  bool
+	exportNames   map[string]string
+	wrapperSuffix map[string]int
+	hostAlias     string
 }
 
 // syncControl captures the outer control-flow targets available inside a
@@ -192,6 +196,7 @@ func EmitWithMap(p *mir.Program) ([]byte, map[string]source.Span, error) {
 		stringifyVars:  make(map[string]*hir.Expr),
 		deadStringify:  make(map[string]bool),
 		predeclared:    make(map[string]bool),
+		packageVars:    make(map[string]bool),
 		batchChains:    make(map[string]*hir.Expr),
 		batchArrays:    make(map[string]bool),
 		literalVars:    make(map[string]string),
@@ -703,7 +708,9 @@ func (e *emitter) emitFileDeclarations(f *hir.File) {
 				if d == nil || d.Name == "" {
 					continue
 				}
-				e.line("var %s %s", e.valueName(d.Symbol, d.Name), e.goValueType(d.Symbol))
+				name := e.valueName(d.Symbol, d.Name)
+				e.line("var %s %s", name, e.goValueType(d.Symbol))
+				e.packageVars[name] = true
 			}
 		}
 	}
@@ -989,6 +996,9 @@ func (e *emitter) emitMain() {
 		e.line("return tsgo.Undefined")
 		e.indent--
 		e.line("}); code != 0 {")
+		e.indent++
+		e.line("os.Exit(code)")
+		e.indent--
 		e.line("}")
 		e.line("tsgo.DrainTimerTurns(-1)")
 		e.line("tsgo.RunMicrotasks()")
