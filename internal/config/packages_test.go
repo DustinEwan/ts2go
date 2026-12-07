@@ -314,3 +314,117 @@ const url = import.meta.url;
 		t.Fatalf("dynamic forms changed resolution: inputs=%v aliases=%v", inputs, cfg.ModuleAliases)
 	}
 }
+
+func TestResolveJavaScriptOnlyPackages(t *testing.T) {
+	dir := t.TempDir()
+	// main field pointing at a JavaScript-only entry.
+	writePackageFile(t, dir, "node_modules/fixture-js-main/package.json", `{"name":"fixture-js-main","version":"1.0.0","main":"./index.js"}`)
+	writePackageFile(t, dir, "node_modules/fixture-js-main/index.js", "exports.mainLabel = \"js-main\";\n")
+	// exports map targeting a .js file with no TypeScript sibling.
+	writePackageFile(t, dir, "node_modules/fixture-js-exports/package.json", `{"name":"fixture-js-exports","version":"1.0.0","type":"module","exports":{"./sub":"./src/sub.js"}}`)
+	writePackageFile(t, dir, "node_modules/fixture-js-exports/src/sub.js", "export const subLabel = \"js-exports\";\n")
+	// no fields: directory index probing picks index.js over index.cjs/index.mjs.
+	writePackageFile(t, dir, "node_modules/fixture-js-index/package.json", `{"name":"fixture-js-index","version":"1.0.0"}`)
+	writePackageFile(t, dir, "node_modules/fixture-js-index/index.js", "exports.indexLabel = \"js-index\";\n")
+	writePackageFile(t, dir, "node_modules/fixture-js-index/index.cjs", "exports.indexLabel = \"cjs-loses\";\n")
+	writePackageFile(t, dir, "node_modules/fixture-js-index/index.mjs", "export const indexLabel = \"mjs-loses\";\n")
+	// index.cjs wins over index.mjs when index.js is absent.
+	writePackageFile(t, dir, "node_modules/fixture-js-cjs/package.json", `{"name":"fixture-js-cjs","version":"1.0.0"}`)
+	writePackageFile(t, dir, "node_modules/fixture-js-cjs/index.cjs", "exports.cjsLabel = \"js-cjs\";\n")
+	writePackageFile(t, dir, "node_modules/fixture-js-cjs/index.mjs", "export const cjsLabel = \"mjs-loses\";\n")
+	// explicit .mjs entry via exports string.
+	writePackageFile(t, dir, "node_modules/fixture-js-mjs/package.json", `{"name":"fixture-js-mjs","version":"1.0.0","type":"module","exports":"./entry.mjs"}`)
+	writePackageFile(t, dir, "node_modules/fixture-js-mjs/entry.mjs", "export const mjsLabel = \"js-mjs\";\n")
+	// a TypeScript entry wins when both exist, even for a .js main field.
+	writePackageFile(t, dir, "node_modules/fixture-ts-wins/package.json", `{"name":"fixture-ts-wins","version":"1.0.0","main":"./index.js"}`)
+	writePackageFile(t, dir, "node_modules/fixture-ts-wins/index.ts", "export const bothLabel = \"ts-wins\";\n")
+	writePackageFile(t, dir, "node_modules/fixture-ts-wins/index.js", "exports.bothLabel = \"js-loses\";\n")
+	// extensionless subpath probes the directory index with JavaScript extensions.
+	writePackageFile(t, dir, "node_modules/fixture-js-subdir/package.json", `{"name":"fixture-js-subdir","version":"1.0.0"}`)
+	writePackageFile(t, dir, "node_modules/fixture-js-subdir/utils/index.js", "exports.dirLabel = \"js-dir-index\";\n")
+
+	cfg := Config{Root: dir, AutoPackageAliases: true}
+	inputs := []source.Input{{Path: "main.ts", Text: `import { mainLabel } from "fixture-js-main";
+import { subLabel } from "fixture-js-exports/sub";
+import { indexLabel } from "fixture-js-index";
+import { cjsLabel } from "fixture-js-cjs";
+import { mjsLabel } from "fixture-js-mjs";
+import { bothLabel } from "fixture-ts-wins";
+import { dirLabel } from "fixture-js-subdir/utils";
+console.log(mainLabel + subLabel + indexLabel + cjsLabel + mjsLabel + bothLabel + dirLabel);
+`}}
+	if err := ResolvePackageAliases(&cfg, &inputs); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"fixture-js-main":         "node_modules/fixture-js-main/index.js",
+		"fixture-js-exports/sub":  "node_modules/fixture-js-exports/src/sub.js",
+		"fixture-js-index":        "node_modules/fixture-js-index/index.js",
+		"fixture-js-cjs":          "node_modules/fixture-js-cjs/index.cjs",
+		"fixture-js-mjs":          "node_modules/fixture-js-mjs/entry.mjs",
+		"fixture-ts-wins":         "node_modules/fixture-ts-wins/index.ts",
+		"fixture-js-subdir/utils": "node_modules/fixture-js-subdir/utils/index.js",
+	}
+	if !reflect.DeepEqual(cfg.ModuleAliases, want) {
+		t.Fatalf("aliases = %v, want %v", cfg.ModuleAliases, want)
+	}
+	// Every resolved entry must reach the compiler inputs.
+	for spec, rel := range want {
+		if text := inputText(inputs, rel); text == "" {
+			t.Errorf("resolved entry %s for %q missing from compiler inputs", rel, spec)
+		}
+	}
+	// A CommonJS JavaScript entry keeps the interop synthesis; an ESM
+	// JavaScript entry passes through unchanged.
+	cjsText := inputText(inputs, want["fixture-js-main"])
+	if !strings.Contains(cjsText, "exports.mainLabel") || !strings.Contains(cjsText, "export default __ts2goCJSExports") {
+		t.Errorf("CJS JavaScript interop missing: %q", cjsText)
+	}
+	esmText := inputText(inputs, want["fixture-js-exports/sub"])
+	if !strings.Contains(esmText, "export const subLabel") || strings.Contains(esmText, "__ts2goCJSExports") {
+		t.Errorf("ESM JavaScript source changed by interop: %q", esmText)
+	}
+	// Resolving a JavaScript entry opts the synthesized program into JS.
+	if allowJs, _ := cfg.CompilerOptions["allowJs"].(bool); !allowJs {
+		t.Fatalf("allowJs = %v, want true after resolving JavaScript entries", cfg.CompilerOptions["allowJs"])
+	}
+}
+
+func TestResolvedJavaScriptEntryEnablesAllowJs(t *testing.T) {
+	resolve := func(t *testing.T, entry string) Config {
+		t.Helper()
+		dir := t.TempDir()
+		writePackageFile(t, dir, "node_modules/fixture/package.json", `{"name":"fixture","version":"1.0.0","main":"./`+entry+`"}`)
+		writePackageFile(t, dir, "node_modules/fixture/"+entry, "exports.label = \"x\";\n")
+		cfg := Config{Root: dir, AutoPackageAliases: true, CompilerOptions: map[string]any{"allowJs": false}}
+		inputs := []source.Input{{Path: "main.ts", Text: `import { label } from "fixture"; console.log(label);`}}
+		if err := ResolvePackageAliases(&cfg, &inputs); err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	// An explicit allowJs:false is overridden for resolved JavaScript entries.
+	for _, entry := range []string{"index.js", "index.cjs", "index.mjs"} {
+		cfg := resolve(t, entry)
+		if allowJs, _ := cfg.CompilerOptions["allowJs"].(bool); !allowJs {
+			t.Errorf("allowJs = %v for %s, want true", cfg.CompilerOptions["allowJs"], entry)
+		}
+	}
+}
+
+func TestResolvedTypeScriptOnlyDoesNotEnableAllowJs(t *testing.T) {
+	dir := t.TempDir()
+	writePackageFile(t, dir, "node_modules/fixture/package.json", `{"name":"fixture","version":"1.0.0","main":"./index.ts"}`)
+	writePackageFile(t, dir, "node_modules/fixture/index.ts", "export const label = \"ts\";\n")
+	cfg := Config{Root: dir, AutoPackageAliases: true}
+	inputs := []source.Input{{Path: "main.ts", Text: `import { label } from "fixture"; console.log(label);`}}
+	if err := ResolvePackageAliases(&cfg, &inputs); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.ModuleAliases["fixture"]; got != "node_modules/fixture/index.ts" {
+		t.Fatalf("alias = %q", got)
+	}
+	if _, ok := cfg.CompilerOptions["allowJs"]; ok {
+		t.Fatalf("allowJs set for TypeScript-only resolution: %v", cfg.CompilerOptions)
+	}
+}

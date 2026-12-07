@@ -53,8 +53,10 @@ func JSONSpecifier(spec string) bool {
 	return strings.HasSuffix(spec, ".json")
 }
 
-// ResolvePackageAliases maps bare package imports to TypeScript files under
-// the project's node_modules and adds those files to the compiler inputs.
+// ResolvePackageAliases maps bare package imports to source files under the
+// project's node_modules and adds those files to the compiler inputs. Following
+// Node's default probing order, a package entry resolves to its TypeScript
+// file when one exists and to its JavaScript entry (.js/.cjs/.mjs) otherwise.
 // Unresolved imports remain unaliased so validation reports TSG1004 with the
 // exact specifier. JSON modules are materialized as TypeScript modules whose
 // default export is a frozen-shaped object literal, giving them a runtime
@@ -66,6 +68,7 @@ func ResolvePackageAliases(cfg *Config, inputs *[]source.Input) error {
 	aliases := make(map[string]string)
 	virtualInputs := make(map[string]string)
 	locks := make(map[string]*DependencyLock)
+	jsEntry := false
 	for _, spec := range collectStaticSpecifiers(*inputs) {
 		if _, exists := cfg.ModuleAliases[spec]; exists {
 			continue
@@ -73,6 +76,9 @@ func ResolvePackageAliases(cfg *Config, inputs *[]source.Input) error {
 		rel, lock, ok := resolveNodeModuleSpecifier(cfg.Root, spec)
 		if !ok {
 			continue
+		}
+		if isJavaScriptEntry(rel) {
+			jsEntry = true
 		}
 		aliases[spec] = rel
 		if text, ok := virtualModuleText(cfg.Root, spec, rel); ok {
@@ -91,6 +97,18 @@ func ResolvePackageAliases(cfg *Config, inputs *[]source.Input) error {
 	}
 	if err := AddModuleAliases(cfg, aliases); err != nil {
 		return err
+	}
+	if jsEntry {
+		// Node-default resolution may resolve a package entry to a JavaScript
+		// file. Discovery gating (allowJs on walked inputs) is a separate
+		// concern and already ran, so unrelated walked JavaScript stays out of
+		// the program; but a resolved entry is an explicit import target the
+		// resolver selected, so the synthesized program opts JavaScript in
+		// deterministically instead of relying on the bridge's implicit default.
+		if cfg.CompilerOptions == nil {
+			cfg.CompilerOptions = map[string]any{}
+		}
+		cfg.CompilerOptions["allowJs"] = true
 	}
 	present := make(map[string]bool, len(*inputs))
 	for _, in := range *inputs {
@@ -197,8 +215,9 @@ func validExportName(name string) bool {
 
 // resolveNodeModuleSpecifier resolves one bare specifier inside node_modules.
 // The returned lock, when non-nil, captures the package identity used for
-// artifact verification. Only source inputs are accepted: packages that ship
-// solely compiled JavaScript are left unresolved and fail closed at validation.
+// artifact verification. Entry probing follows Node's default order: the
+// TypeScript family first, then JavaScript entries (.js/.cjs/.mjs), so
+// JS-only packages resolve instead of failing closed at validation.
 func resolveNodeModuleSpecifier(root, spec string) (string, *DependencyLock, bool) {
 	pkgName, subpath := splitPackageSpecifier(spec)
 	if pkgName == "" {
@@ -296,7 +315,9 @@ func resolveModuleTarget(pkg map[string]any, pkgDir, root, spec, subpath string,
 					candidates = append(candidates, value)
 				}
 			}
-			candidates = append(candidates, "index.ts")
+			// Directory index probing follows Node's order: index.ts first,
+			// then the JavaScript entries index.js, index.cjs, index.mjs.
+			candidates = append(candidates, "index.ts", "index.js", "index.cjs", "index.mjs")
 		}
 	}
 	for _, candidate := range candidates {
@@ -311,7 +332,13 @@ func resolveModuleTarget(pkg map[string]any, pkgDir, root, spec, subpath string,
 			}
 			return module
 		}
+		// Node's default probing order: the TypeScript family first, then the
+		// sibling JavaScript entries. A TypeScript entry always wins when both
+		// exist; a JS-only package resolves through firstJavaScriptFile.
 		if abs, ok := firstTypeScriptFile(pkgDir, candidate); ok {
+			return &resolvedModule{path: abs, format: packageFormat(pkg)}
+		}
+		if abs, ok := firstJavaScriptFile(pkgDir, candidate); ok {
 			return &resolvedModule{path: abs, format: packageFormat(pkg)}
 		}
 	}
@@ -519,6 +546,42 @@ func firstTypeScriptFile(pkgDir, candidate string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// firstJavaScriptFile probes the JavaScript entries for one candidate after
+// the TypeScript family has been exhausted, mirroring Node's default order:
+// explicit .js/.cjs/.mjs candidates resolve to the exact file, while
+// extensionless candidates probe the file with each JavaScript extension
+// first and the directory index (index.js, index.cjs, index.mjs) second.
+func firstJavaScriptFile(pkgDir, candidate string) (string, bool) {
+	candidate = filepath.FromSlash(strings.TrimPrefix(candidate, "./"))
+	if filepath.IsAbs(candidate) || candidate == ".." || strings.HasPrefix(candidate, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	abs := filepath.Join(pkgDir, candidate)
+	var attempts []string
+	switch {
+	case strings.HasSuffix(candidate, ".js"), strings.HasSuffix(candidate, ".cjs"), strings.HasSuffix(candidate, ".mjs"):
+		attempts = append(attempts, abs)
+	default:
+		attempts = append(attempts,
+			abs+".js", abs+".cjs", abs+".mjs",
+			filepath.Join(abs, "index.js"), filepath.Join(abs, "index.cjs"), filepath.Join(abs, "index.mjs"),
+		)
+	}
+	for _, path := range attempts {
+		info, err := os.Stat(path)
+		if err == nil && info.Mode().IsRegular() {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+// isJavaScriptEntry reports whether a resolved package path is a JavaScript
+// entry (.js/.cjs/.mjs) rather than a TypeScript or declaration file.
+func isJavaScriptEntry(rel string) bool {
+	return strings.HasSuffix(rel, ".js") || strings.HasSuffix(rel, ".cjs") || strings.HasSuffix(rel, ".mjs")
 }
 
 func firstJSONFile(pkgDir, candidate string) (string, bool) {
