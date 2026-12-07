@@ -190,16 +190,18 @@ func Load(root string) (Config, error) {
 }
 
 // isTypeScriptSource reports whether a walked path is a TypeScript input.
-// JavaScript sources count when the project opts in through allowJs: plain
-// Pi extensions ship as .mjs/.cjs, and ts2go compiles them like TypeScript.
-func isTypeScriptSource(rel string) bool {
+// JavaScript sources count only when the project opts in through allowJs:
+// plain Pi extensions ship as .mjs/.cjs, and ts2go compiles them like
+// TypeScript. Without the opt-in, sibling .js files such as Node oracle
+// scripts stay out of the program.
+func isTypeScriptSource(rel string, allowJs bool) bool {
 	if strings.HasSuffix(rel, ".d.ts") {
 		return false
 	}
 	switch {
 	case strings.HasSuffix(rel, ".ts"), strings.HasSuffix(rel, ".mts"), strings.HasSuffix(rel, ".tsx"):
 		return true
-	case strings.HasSuffix(rel, ".js"), strings.HasSuffix(rel, ".mjs"), strings.HasSuffix(rel, ".cjs"):
+	case allowJs && (strings.HasSuffix(rel, ".js") || strings.HasSuffix(rel, ".mjs") || strings.HasSuffix(rel, ".cjs")):
 		return true
 	}
 	return false
@@ -224,6 +226,7 @@ func DiscoverInputs(cfg Config) ([]source.Input, error) {
 	}
 	defaultExcludes := []string{".git", "node_modules", "build", "dist", ".ts2go"}
 	excludes := append(defaultExcludes, cfg.Exclude...)
+	allowJs, _ := cfg.CompilerOptions["allowJs"].(bool)
 
 	var paths []string
 	seen := make(map[string]bool)
@@ -262,7 +265,7 @@ func DiscoverInputs(cfg Config) ([]source.Input, error) {
 				}
 				return nil
 			}
-			if !isTypeScriptSource(relSlash) {
+			if !isTypeScriptSource(relSlash, allowJs) {
 				return nil
 			}
 			if isExcluded(relSlash, excludes) {
