@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/dusti/ts2go/internal/cli"
+	"github.com/DustinEwan/ts2go/internal/cli"
 )
 
 func main() {

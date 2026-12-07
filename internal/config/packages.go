@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 var staticSpecifierPattern = regexp.MustCompile(`(?:\bfrom\s*|\bimport\s*\(?\s*|\bimport\s+)["']([^"']+)["']`)

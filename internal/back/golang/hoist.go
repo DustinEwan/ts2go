@@ -3,7 +3,7 @@ package golang
 import (
 	"strings"
 
-	"github.com/dusti/ts2go/internal/hir"
+	"github.com/DustinEwan/ts2go/internal/hir"
 )
 
 func (e *emitter) numericCallbackExpr(n *hir.Expr) (string, bool) {

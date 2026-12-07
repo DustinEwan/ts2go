@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"runtime"
 
-	frontendast "github.com/dusti/ts2go/internal/frontend/ast"
-	"github.com/dusti/ts2go/internal/source"
+	frontendast "github.com/DustinEwan/ts2go/internal/frontend/ast"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 type Client struct {

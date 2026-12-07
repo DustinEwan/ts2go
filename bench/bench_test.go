@@ -19,11 +19,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dusti/ts2go/bench/internal/fixtures"
-	"github.com/dusti/ts2go/bench/internal/gohot"
-	"github.com/dusti/ts2go/bench/internal/sidecar"
-	"github.com/dusti/ts2go/internal/cli"
-	"github.com/dusti/ts2go/internal/testutil/node"
+	"github.com/DustinEwan/ts2go/bench/internal/fixtures"
+	"github.com/DustinEwan/ts2go/bench/internal/gohot"
+	"github.com/DustinEwan/ts2go/bench/internal/sidecar"
+	"github.com/DustinEwan/ts2go/internal/cli"
+	"github.com/DustinEwan/ts2go/internal/testutil/node"
 )
 
 type builtProgram struct {

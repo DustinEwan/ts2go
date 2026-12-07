@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	frontendast "github.com/dusti/ts2go/internal/frontend/ast"
-	"github.com/dusti/ts2go/internal/frontend/tsapi"
-	"github.com/dusti/ts2go/internal/frontend/validate"
-	"github.com/dusti/ts2go/internal/source"
+	frontendast "github.com/DustinEwan/ts2go/internal/frontend/ast"
+	"github.com/DustinEwan/ts2go/internal/frontend/tsapi"
+	"github.com/DustinEwan/ts2go/internal/frontend/validate"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 func snapshot(t *testing.T, src string) *frontendast.Snapshot {

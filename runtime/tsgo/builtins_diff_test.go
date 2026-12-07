@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	nodeoracle "github.com/dusti/ts2go/internal/testutil/node"
-	"github.com/dusti/ts2go/runtime/tsgo"
+	nodeoracle "github.com/DustinEwan/ts2go/internal/testutil/node"
+	"github.com/DustinEwan/ts2go/runtime/tsgo"
 )
 
 // builtinJSPrelude renders values in a form the Go runtime can reproduce

@@ -19,12 +19,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dusti/ts2go/internal/back/golang"
-	"github.com/dusti/ts2go/internal/config"
-	"github.com/dusti/ts2go/internal/diag"
-	"github.com/dusti/ts2go/internal/hir"
-	"github.com/dusti/ts2go/internal/lower"
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/back/golang"
+	"github.com/DustinEwan/ts2go/internal/config"
+	"github.com/DustinEwan/ts2go/internal/diag"
+	"github.com/DustinEwan/ts2go/internal/hir"
+	"github.com/DustinEwan/ts2go/internal/lower"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 type coverageSourceFile struct {
@@ -651,7 +651,7 @@ func buildCoverageGoBinary(dir string, c *compiled) coverageRun {
 	if err != nil {
 		return coverageRun{err: err}
 	}
-	module := fmt.Sprintf("module coverage/parity\n\ngo 1.26\n\nrequire github.com/dusti/ts2go v0.0.0\n\nreplace github.com/dusti/ts2go => %s\n", filepath.ToSlash(root))
+	module := fmt.Sprintf("module coverage/parity\n\ngo 1.26\n\nrequire github.com/DustinEwan/ts2go v0.0.0\n\nreplace github.com/DustinEwan/ts2go => %s\n", filepath.ToSlash(root))
 	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte(module), 0o644); err != nil {
 		return coverageRun{err: err}
 	}
@@ -774,7 +774,7 @@ func coverageHostSource(p *hir.Program, abi string) ([]byte, error) {
 	fmt.Fprintln(&b, "")
 	fmt.Fprintln(&b, `import (`)
 	fmt.Fprintln(&b, "\t\"strings\"")
-	fmt.Fprintln(&b, "\t\"github.com/dusti/ts2go/runtime/tsgo\"")
+	fmt.Fprintln(&b, "\t\"github.com/DustinEwan/ts2go/runtime/tsgo\"")
 	fmt.Fprintln(&b, `)`)
 	fmt.Fprintln(&b, "")
 	fmt.Fprintf(&b, "const TS2GO_HOST_ABI_VERSION uint64 = %d\n\n", golang.ABIHash(abi))
@@ -809,7 +809,7 @@ func coverageRunnerSource(p *hir.Program) ([]byte, error) {
 	fmt.Fprintln(&b, "")
 	fmt.Fprintln(&b, `import (`)
 	fmt.Fprintln(&b, "\t\"os\"")
-	fmt.Fprintln(&b, "\t\"github.com/dusti/ts2go/runtime/tsgo\"")
+	fmt.Fprintln(&b, "\t\"github.com/DustinEwan/ts2go/runtime/tsgo\"")
 	fmt.Fprintln(&b, "\t\"coverage/parity/fixture\"")
 	fmt.Fprintln(&b, ")")
 	fmt.Fprintln(&b, "")

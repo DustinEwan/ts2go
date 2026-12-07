@@ -5,11 +5,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dusti/ts2go/internal/diag"
-	frontendast "github.com/dusti/ts2go/internal/frontend/ast"
-	"github.com/dusti/ts2go/internal/jsapi"
-	"github.com/dusti/ts2go/internal/lower"
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/diag"
+	frontendast "github.com/DustinEwan/ts2go/internal/frontend/ast"
+	"github.com/DustinEwan/ts2go/internal/jsapi"
+	"github.com/DustinEwan/ts2go/internal/lower"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 type DeclKind string

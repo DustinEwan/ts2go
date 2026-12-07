@@ -4,8 +4,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/dusti/ts2go/internal/jsapi"
-	"github.com/dusti/ts2go/runtime/tsgo"
+	"github.com/DustinEwan/ts2go/internal/jsapi"
+	"github.com/DustinEwan/ts2go/runtime/tsgo"
 )
 
 func TestMethodCatalogParity(t *testing.T) {

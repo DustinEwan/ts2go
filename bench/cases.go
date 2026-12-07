@@ -50,7 +50,7 @@ func repoRoot() string {
 	dir := filepath.Dir(file)
 	for {
 		data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-		if err == nil && len(data) > 0 && containsModule(data, "module github.com/dusti/ts2go") {
+		if err == nil && len(data) > 0 && containsModule(data, "module github.com/DustinEwan/ts2go") {
 			return dir
 		}
 		parent := filepath.Dir(dir)

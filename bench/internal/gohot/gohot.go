@@ -47,7 +47,7 @@ func Build(root, workDir string, spec Spec) (string, error) {
 	files := map[string]string{
 		"main.go":   transformed,
 		"runner.go": string(template),
-		"go.mod": fmt.Sprintf("module github.com/dusti/ts2go/hot/%s\n\ngo 1.26\n\nrequire github.com/dusti/ts2go v0.0.0\n\nreplace github.com/dusti/ts2go => %s\n",
+		"go.mod": fmt.Sprintf("module github.com/DustinEwan/ts2go/hot/%s\n\ngo 1.26\n\nrequire github.com/DustinEwan/ts2go v0.0.0\n\nreplace github.com/DustinEwan/ts2go => %s\n",
 			spec.Name, filepath.ToSlash(root)),
 	}
 	for name, content := range files {

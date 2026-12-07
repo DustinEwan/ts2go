@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dusti/ts2go/internal/back/golang"
-	"github.com/dusti/ts2go/internal/config"
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/back/golang"
+	"github.com/DustinEwan/ts2go/internal/config"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 func TestLibraryConfigHashIncludesHostABI(t *testing.T) {

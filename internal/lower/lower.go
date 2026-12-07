@@ -8,11 +8,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dusti/ts2go/internal/config"
-	"github.com/dusti/ts2go/internal/diag"
-	"github.com/dusti/ts2go/internal/hir"
-	"github.com/dusti/ts2go/internal/mir"
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/config"
+	"github.com/DustinEwan/ts2go/internal/diag"
+	"github.com/DustinEwan/ts2go/internal/hir"
+	"github.com/DustinEwan/ts2go/internal/mir"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 var keywords = map[string]bool{

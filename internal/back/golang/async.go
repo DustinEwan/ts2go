@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dusti/ts2go/internal/hir"
-	"github.com/dusti/ts2go/internal/mir"
+	"github.com/DustinEwan/ts2go/internal/hir"
+	"github.com/DustinEwan/ts2go/internal/mir"
 )
 
 // This file implements continuation-passing emission for async bodies. Every

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dusti/ts2go/internal/hir"
-	"github.com/dusti/ts2go/internal/mir"
+	"github.com/DustinEwan/ts2go/internal/hir"
+	"github.com/DustinEwan/ts2go/internal/mir"
 )
 
 func TestExportedGoNameRule(t *testing.T) {
@@ -93,7 +93,7 @@ func TestGeneratedHostABIAssertionCompiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	goMod := fmt.Sprintf("module probe\n\ngo 1.26\n\nrequire github.com/dusti/ts2go v0.0.0\n\nreplace github.com/dusti/ts2go => %s\n", filepath.ToSlash(repoRoot))
+	goMod := fmt.Sprintf("module probe\n\ngo 1.26\n\nrequire github.com/DustinEwan/ts2go v0.0.0\n\nreplace github.com/DustinEwan/ts2go => %s\n", filepath.ToSlash(repoRoot))
 	const abi = "contract/v1"
 	program := &mir.Program{
 		HIR:         &hir.Program{Files: []*hir.File{{Path: "index.ts"}}},

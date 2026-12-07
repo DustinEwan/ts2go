@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 type Severity int

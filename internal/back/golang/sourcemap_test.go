@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 func TestBuildSourceMapFromLineDirectives(t *testing.T) {

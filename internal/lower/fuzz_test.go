@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dusti/ts2go/internal/hir"
-	"github.com/dusti/ts2go/internal/lower"
+	"github.com/DustinEwan/ts2go/internal/hir"
+	"github.com/DustinEwan/ts2go/internal/lower"
 )
 
 func FuzzSanitizeNeverProducesEmptyIdentifier(f *testing.F) {

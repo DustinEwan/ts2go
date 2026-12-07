@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 // SourceMap is a deterministic JSON side-car describing the //line directives

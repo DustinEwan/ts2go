@@ -3,9 +3,9 @@ package lower
 import (
 	"testing"
 
-	"github.com/dusti/ts2go/internal/config"
-	"github.com/dusti/ts2go/internal/hir"
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/config"
+	"github.com/DustinEwan/ts2go/internal/hir"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 func TestValidateHostDeclarations(t *testing.T) {

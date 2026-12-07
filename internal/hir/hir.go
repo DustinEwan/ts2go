@@ -4,7 +4,7 @@ package hir
 import (
 	"strings"
 
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 // Expression kinds. JS-prefixed kinds are explicit semantic operations; the Go

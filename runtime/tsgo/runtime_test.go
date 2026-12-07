@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/dusti/ts2go/runtime/tsgo"
+	"github.com/DustinEwan/ts2go/runtime/tsgo"
 )
 
 func constant(v tsgo.Value) func() tsgo.Value {

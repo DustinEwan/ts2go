@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dusti/ts2go/internal/frontend/tsapi"
-	"github.com/dusti/ts2go/internal/hir"
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/frontend/tsapi"
+	"github.com/DustinEwan/ts2go/internal/hir"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 func build(t *testing.T, src string) *hir.Program {

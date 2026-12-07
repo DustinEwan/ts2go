@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	frontendast "github.com/dusti/ts2go/internal/frontend/ast"
-	"github.com/dusti/ts2go/internal/source"
+	frontendast "github.com/DustinEwan/ts2go/internal/frontend/ast"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 func testContext() Context {

@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dusti/ts2go/runtime/tsgo"
+	"github.com/DustinEwan/ts2go/runtime/tsgo"
 )
 
 func TestStringFromCharCode(t *testing.T) {

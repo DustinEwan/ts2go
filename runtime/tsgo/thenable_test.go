@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dusti/ts2go/runtime/tsgo"
+	"github.com/DustinEwan/ts2go/runtime/tsgo"
 )
 
 // thenableWith builds a plain object whose then method is a Go closure. The

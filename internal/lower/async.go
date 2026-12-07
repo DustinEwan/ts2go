@@ -1,6 +1,6 @@
 package lower
 
-import "github.com/dusti/ts2go/internal/hir"
+import "github.com/DustinEwan/ts2go/internal/hir"
 
 // hasTopLevelAwait reports whether any await executes as part of program
 // initialization. Awaits inside function bodies belong to those functions and

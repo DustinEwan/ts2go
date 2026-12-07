@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dusti/ts2go/internal/config"
-	"github.com/dusti/ts2go/internal/diag"
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/config"
+	"github.com/DustinEwan/ts2go/internal/diag"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 func TestClassifyCoverage(t *testing.T) {

@@ -4,11 +4,11 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dusti/ts2go/internal/frontend/tsapi"
-	"github.com/dusti/ts2go/internal/hir"
-	"github.com/dusti/ts2go/internal/lower"
-	"github.com/dusti/ts2go/internal/mir"
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/frontend/tsapi"
+	"github.com/DustinEwan/ts2go/internal/hir"
+	"github.com/DustinEwan/ts2go/internal/lower"
+	"github.com/DustinEwan/ts2go/internal/mir"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 func lowerSource(t *testing.T, src string) *mir.Program {

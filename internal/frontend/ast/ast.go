@@ -1,7 +1,7 @@
 // Package ast contains the normalized TypeScript AST snapshot format.
 package ast
 
-import "github.com/dusti/ts2go/internal/source"
+import "github.com/DustinEwan/ts2go/internal/source"
 
 // SchemaVersion is the frontend snapshot schema produced by bridge.js.
 // Bump it whenever the AST shape changes so stale snapshots are discarded.

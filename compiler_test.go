@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dusti/ts2go/internal/cli"
-	"github.com/dusti/ts2go/internal/frontend/tsapi"
-	"github.com/dusti/ts2go/internal/testutil/golden"
-	nodeoracle "github.com/dusti/ts2go/internal/testutil/node"
+	"github.com/DustinEwan/ts2go/internal/cli"
+	"github.com/DustinEwan/ts2go/internal/frontend/tsapi"
+	"github.com/DustinEwan/ts2go/internal/testutil/golden"
+	nodeoracle "github.com/DustinEwan/ts2go/internal/testutil/node"
 )
 
 func TestFixturesEndToEnd(t *testing.T) {

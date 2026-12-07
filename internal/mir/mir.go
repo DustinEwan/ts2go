@@ -1,7 +1,7 @@
 // Package mir is the Go-shaped lowering IR consumed by the backend.
 package mir
 
-import "github.com/dusti/ts2go/internal/hir"
+import "github.com/DustinEwan/ts2go/internal/hir"
 
 // Program is a lowered HIR program with deterministic Go identifiers and an
 // explicit map of JS operations to runtime functions.

@@ -14,13 +14,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dusti/ts2go/internal/diag"
-	"github.com/dusti/ts2go/internal/hir"
-	"github.com/dusti/ts2go/internal/mir"
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/diag"
+	"github.com/DustinEwan/ts2go/internal/hir"
+	"github.com/DustinEwan/ts2go/internal/mir"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
-const runtimePath = "github.com/dusti/ts2go/runtime/tsgo"
+const runtimePath = "github.com/DustinEwan/ts2go/runtime/tsgo"
 
 const runtimeVersion = "1"
 

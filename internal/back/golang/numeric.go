@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dusti/ts2go/internal/hir"
+	"github.com/DustinEwan/ts2go/internal/hir"
 )
 
 // This file implements a narrow, correctness-preserving numeric specialization

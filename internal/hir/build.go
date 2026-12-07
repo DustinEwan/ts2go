@@ -4,8 +4,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dusti/ts2go/internal/frontend/ast"
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/frontend/ast"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 var builtinTypes = []string{"number", "string", "boolean", "null", "undefined", "void", "any", "unknown", "object", "never"}

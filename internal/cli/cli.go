@@ -14,16 +14,16 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/dusti/ts2go/internal/back/golang"
-	"github.com/dusti/ts2go/internal/buildcache"
-	"github.com/dusti/ts2go/internal/config"
-	"github.com/dusti/ts2go/internal/diag"
-	frontendast "github.com/dusti/ts2go/internal/frontend/ast"
-	"github.com/dusti/ts2go/internal/frontend/tsapi"
-	"github.com/dusti/ts2go/internal/frontend/validate"
-	"github.com/dusti/ts2go/internal/hir"
-	"github.com/dusti/ts2go/internal/lower"
-	"github.com/dusti/ts2go/internal/source"
+	"github.com/DustinEwan/ts2go/internal/back/golang"
+	"github.com/DustinEwan/ts2go/internal/buildcache"
+	"github.com/DustinEwan/ts2go/internal/config"
+	"github.com/DustinEwan/ts2go/internal/diag"
+	frontendast "github.com/DustinEwan/ts2go/internal/frontend/ast"
+	"github.com/DustinEwan/ts2go/internal/frontend/tsapi"
+	"github.com/DustinEwan/ts2go/internal/frontend/validate"
+	"github.com/DustinEwan/ts2go/internal/hir"
+	"github.com/DustinEwan/ts2go/internal/lower"
+	"github.com/DustinEwan/ts2go/internal/source"
 )
 
 const pinnedTypeScript = "5.9.3"
@@ -401,7 +401,7 @@ func runBuild(args []string, execute bool) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	mod := fmt.Sprintf("module %s\n\ngo 1.26\n\nrequire github.com/dusti/ts2go v0.0.0\n\nreplace github.com/dusti/ts2go => %s\n", c.cfg.Module, filepath.ToSlash(root))
+	mod := fmt.Sprintf("module %s\n\ngo 1.26\n\nrequire github.com/DustinEwan/ts2go v0.0.0\n\nreplace github.com/DustinEwan/ts2go => %s\n", c.cfg.Module, filepath.ToSlash(root))
 	if err := os.WriteFile(filepath.Join(outDir, "go.mod"), []byte(mod), 0o644); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
