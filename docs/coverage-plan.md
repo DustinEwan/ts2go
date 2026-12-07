@@ -92,7 +92,17 @@ resolved package entry is a JavaScript file, the synthesized program opts
 into `allowJs`; discovery gating for walked inputs stays separate, so
 unrelated project JavaScript still requires an explicit opt-in. Dynamic
 `import`, `require`, `import.meta`, `__dirname`, and
-`__filename` produce precise TSG1004 diagnostics. Dependency locks and their
+`__filename` produce precise TSG1004 diagnostics. Top-level literal
+`require("spec")` calls inside resolved CommonJS packages are rewritten at
+synthesis time into static import bindings, so the require edges become part
+of the module graph: dependencies are finalized in post-order (a dependency's
+wrapper precedes its dependent's rewrite) and modules are visited in sorted
+path order, keeping the result deterministic. The rewrite is fail closed: a
+require cycle is an explicit error naming the chain, `require()` of an ES
+module package is an error, and computed specifiers, JSON targets, and
+unresolvable specifiers are errors too. Calls that are not rewritten (nested,
+computed, or non-string specifiers) keep the TSG1004 treatment. Dependency
+locks and their
 digests contribute to artifact identity. Node/jiti `run.js` oracles in the
 corpus compare resolution and side effects without running Node in ordinary
 coverage runs.

@@ -24,6 +24,9 @@
 - Static package resolution through `main`/`exports`/`imports`, `type: module`,
   CommonJS default/named interop shapes, `.js`-to-`.ts`, directory indexes,
   and JSON imports with deterministic evaluation order
+- Top-level literal `require()` edges inside CommonJS packages rewritten into
+  static module-graph imports, fail closed on cycles, ES module targets, and
+  computed specifiers
 - `Promise.resolve`/`reject`/`all`/`race`, `.then`/`.catch`/`.finally`, and
   deterministic FIFO microtasks drained at program exit
 - `async` declarations, arrows, and methods; `await` in initializers, returns,

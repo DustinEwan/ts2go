@@ -14,7 +14,9 @@ The compiler is fail-closed for its supported synchronous and async subset. The 
   the runtime parity tests. Unknown namespace members and methods produce
   `TSG3002` instead of silently emitting dynamic Go.
 - DOM, browser globals, arbitrary npm packages, and native modules.
-- `eval`, `new Function`, dynamic `import`, `require`, and `with`.
+- `eval`, `new Function`, dynamic `import`, `require` in project sources
+  (top-level literal `require()` specifiers inside resolved CommonJS packages
+  are rewritten into static imports), and `with`.
 - `Proxy`, `Reflect`, property descriptors, getters/setters, prototype mutation.
 - Full `RegExp`, `Date`, `Intl`, `Symbol`, `WeakRef`, and finalizers.
 - Class inheritance, mixins, decorators, and JSX.
