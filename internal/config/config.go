@@ -297,25 +297,21 @@ func DiscoverInputs(cfg Config) ([]source.Input, error) {
 	if len(inputs) == 0 {
 		return nil, fmt.Errorf("no TypeScript inputs found under %s", cfg.Root)
 	}
-	if cfg.Entry != "" {
-		entry := filepath.ToSlash(filepath.Clean(cfg.Entry))
-		found := false
-		for _, in := range inputs {
-			if in.Path == entry {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil, fmt.Errorf("entry %q not found in discovered inputs", cfg.Entry)
-		}
-	}
 	return inputs, nil
 }
 
 func EntryPath(cfg Config, inputs []source.Input) string {
 	if cfg.Entry != "" {
-		return filepath.ToSlash(filepath.Clean(cfg.Entry))
+		entry := filepath.ToSlash(filepath.Clean(cfg.Entry))
+		for _, in := range inputs {
+			if in.Path == entry {
+				return entry
+			}
+		}
+		// A configured entry that was not discovered (wrong path, excluded
+		// directory) falls back to discovery instead of failing the compile:
+		// projects without a ts2go.json never set Entry, and a stale one
+		// should not block a build.
 	}
 	for _, candidate := range []string{"src/main.ts", "main.ts", "index.ts"} {
 		for _, in := range inputs {
