@@ -102,7 +102,12 @@ require cycle is an explicit error naming the chain, `require()` of an ES
 module package is an error, and computed specifiers, JSON targets, and
 unresolvable specifiers are errors too. Calls that are not rewritten (nested,
 computed, or non-string specifiers) keep the TSG1004 treatment. Dependency
-locks and their digests contribute to artifact identity. Node/jiti `run.js`
+locks and their digests contribute to artifact identity. Locally resolved
+locks are accepted: `dependencyLocks` pins in project configuration are
+validated, and only relative targets under `node_modules/` are accepted —
+remote URLs, absolute paths, and out-of-tree targets fail closed — and a pin
+for a package the build re-resolves is refreshed by the deterministic lock.
+Node/jiti `run.js`
 oracles in the corpus compare resolution and side effects without running
 Node in ordinary coverage runs.
 
