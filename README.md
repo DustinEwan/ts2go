@@ -20,4 +20,6 @@ The frontend snapshot is cached in `<project>/.ts2go/cache.json` and keyed by
 source text, compiler options, cache version, and pinned TypeScript version.
 
 See [docs/contract.md](docs/contract.md), [docs/semantics.md](docs/semantics.md),
-[docs/coverage.md](docs/coverage.md), and [docs/divergences.md](docs/divergences.md).
+[docs/coverage.md](docs/coverage.md), [docs/divergences.md](docs/divergences.md),
+[docs/ts2go-json-schema.md](docs/ts2go-json-schema.md), and
+[docs/support-matrix.md](docs/support-matrix.md).
