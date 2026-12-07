@@ -354,6 +354,15 @@ func (w *walker) statement(n *frontendast.Node) {
 		w.declare(declarationName(n), DeclClass)
 		oldClass, oldMethod := w.class, w.method
 		w.class, w.method = true, false
+		// A method is visible across the whole class body, so declare every one
+		// of them before walking any member body. Declaring during the walk makes
+		// call resolution depend on member order: a call in an earlier member to a
+		// method declared later would look undeclared and raise TSG3002.
+		for _, m := range n.Members {
+			if m.Kind == "Method" {
+				w.declare(declarationName(m), DeclMethod)
+			}
+		}
 		for _, m := range n.Members {
 			switch m.Kind {
 			case "PropertyDeclaration":

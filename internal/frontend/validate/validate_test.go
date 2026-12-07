@@ -538,3 +538,57 @@ func TestUnsupportedRegexAndOptionalVariantsFailClosed(t *testing.T) {
 		})
 	}
 }
+
+// A method is visible across the whole class body, so resolving a call must not
+// depend on the order members are declared in. Each case below calls a method
+// that is declared after the member making the call.
+func TestClassMethodCallsResolveRegardlessOfMemberOrder(t *testing.T) {
+	for _, tt := range []struct{ name, src string }{
+		{"constructor calls a later method", `
+export class C {
+  constructor() { this.later(); }
+  later(): void {}
+}`},
+		{"earlier method calls a later method", `
+export class C {
+  first(): void { this.second(); }
+  second(): void {}
+}`},
+		{"private later method", `
+export class C {
+  constructor() { this.later(); }
+  private later(): void {}
+}`},
+		{"chained later methods", `
+export class C {
+  run(): void { this.a(); }
+  a(): void { this.b(); }
+  b(): void {}
+}`},
+		{"async later method", `
+export class C {
+  run(): void { this.later(); }
+  async later(): Promise<void> {}
+}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := validate.Validate(snapshot(t, tt.src), "main.ts")
+			if r.Diagnostics.HasErrors() {
+				t.Fatalf("unexpected diagnostics: %s", r.Diagnostics.Render(nil))
+			}
+		})
+	}
+}
+
+// The pre-pass must not make an undeclared method look declared: a call to a
+// name no member provides still fails closed.
+func TestUndeclaredClassMethodStillFailsClosed(t *testing.T) {
+	src := `
+export class C {
+  run(): void { this.missing(); }
+}`
+	r := validate.Validate(snapshot(t, src), "main.ts")
+	if !strings.Contains(codes(r), "TSG3002") {
+		t.Fatalf("want TSG3002, got %s: %s", codes(r), r.Diagnostics.Render(nil))
+	}
+}
