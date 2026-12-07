@@ -135,6 +135,18 @@
       "codes": []
     },
     {
+      "name": "js-only-packages",
+      "path": "js-only-packages",
+      "hash": "c5ae866d97c744f50849899f2aa1715b66eaecaaf59bd8c34514adf38fb229f7",
+      "tier": "B",
+      "reason": "library or host bridge mode",
+      "errors": 0,
+      "warnings": 0,
+      "rewritten": true,
+      "parity": "not-checked",
+      "codes": []
+    },
+    {
       "name": "js-to-ts-specifiers",
       "path": "js-to-ts-specifiers",
       "hash": "2857f7ec29c4293cf6ef549841d4fdc4e4d494e8480988c1d4121f834bf9c509",
@@ -377,7 +389,7 @@
     {
       "name": "unsupported-syntax",
       "path": "unsupported-syntax",
-      "hash": "b8280044884b7af4b99236737befd82cdc26f19a29f7a573c0845d599b432e8a",
+      "hash": "00e4b40d517e1240e5c6d4fada088f29342034b5e84d3396bf08aebdc79ac188",
       "tier": "D",
       "reason": "diagnostics: TSG1002",
       "errors": 1,
