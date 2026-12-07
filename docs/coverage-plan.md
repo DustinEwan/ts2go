@@ -102,10 +102,9 @@ require cycle is an explicit error naming the chain, `require()` of an ES
 module package is an error, and computed specifiers, JSON targets, and
 unresolvable specifiers are errors too. Calls that are not rewritten (nested,
 computed, or non-string specifiers) keep the TSG1004 treatment. Dependency
-locks and their
-digests contribute to artifact identity. Node/jiti `run.js` oracles in the
-corpus compare resolution and side effects without running Node in ordinary
-coverage runs.
+locks and their digests contribute to artifact identity. Node/jiti `run.js`
+oracles in the corpus compare resolution and side effects without running
+Node in ordinary coverage runs.
 
 ### 5. JavaScript semantic gaps
 
@@ -115,9 +114,12 @@ Compiler-visible runtime helpers cover deterministic timers and shutdown
 drain, cancellation tokens, RegExp/Date subset helpers, UTF-16 boundaries, and
 property-enumeration parity. `Proxy`, `Reflect`, descriptors, getters/setters,
 prototype mutation, full `Intl`, workers, and arbitrary dynamic objects remain
-fail-closed. Resolved JavaScript packages support ES module syntax; the
-CommonJS `exports`/`module` globals inside a JavaScript package entry remain
-fail-closed (TSG3001) until CommonJS semantics land. Pinned-Node oracle tests
+fail-closed. Resolved JavaScript packages support ES module syntax, and
+CommonJS package entries are wrapped in the Node module wrapper
+(`exports`/`module`/`require`/`__filename`/`__dirname` bindings) with named
+exports detected from static assignment patterns; top-level literal
+`require()` edges are rewritten into static imports. Dynamic or computed
+`require()` remains fail-closed (TSG1004). Pinned-Node oracle tests
 cover each admitted helper; remaining tier-D corpus fixtures are intentional
 unsupported module forms.
 
