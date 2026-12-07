@@ -227,12 +227,28 @@ console.log(label + ":" + esmDefault.label + ":" + cjsDefault.label);
 	if !strings.Contains(cjs, "console.log(\"cjs-side-effect\")") {
 		t.Fatalf("CJS side effect lost: %q", cjs)
 	}
-	if !strings.Contains(cjs, "label: \"cjs\"") || !strings.Contains(cjs, "answer: 42") ||
-		!strings.Contains(cjs, "export default __ts2goCJSExports") {
-		t.Fatalf("CJS interop object shape missing: %q", cjs)
+	if !strings.Contains(cjs, "exports.label = \"cjs\"") || !strings.Contains(cjs, "module.exports.answer = 42") {
+		t.Fatalf("CJS export assignments lost: %q", cjs)
 	}
-	if strings.Index(cjs, "console.log(\"cjs-side-effect\")") > strings.Index(cjs, "export const __ts2goCJSExports") {
-		t.Fatalf("CJS side effect must precede default export: %q", cjs)
+	if !strings.Contains(cjs, "export default __ts2goCJSExports") {
+		t.Fatalf("CJS default export missing: %q", cjs)
+	}
+	// The fixed wrapper shape binds module/exports/require/__filename/__dirname.
+	if !strings.Contains(cjs, "(function (module: any, exports: any, require: any, __filename: any, __dirname: any)") {
+		t.Fatalf("CJS wrapper shape missing: %q", cjs)
+	}
+	// Named re-exports are re-exposed as ESM named exports.
+	if !strings.Contains(cjs, "export const label = __ts2goCJSExports.label") ||
+		!strings.Contains(cjs, "export const answer = __ts2goCJSExports.answer") {
+		t.Fatalf("CJS named re-exports missing: %q", cjs)
+	}
+	// The module body (side effects included) runs inside the wrapper, before the
+	// default export binding is read.
+	if strings.Index(cjs, "console.log(\"cjs-side-effect\")") > strings.Index(cjs, "return module.exports") {
+		t.Fatalf("CJS side effect must run inside the wrapper: %q", cjs)
+	}
+	if strings.Index(cjs, "return module.exports") > strings.Index(cjs, "export default __ts2goCJSExports") {
+		t.Fatalf("CJS wrapper must precede the default export: %q", cjs)
 	}
 	if got := cfg.DependencyLocks["fixture-cjs"].Digest; len(got) != 64 {
 		t.Fatalf("CJS lock digest = %q", got)
@@ -255,8 +271,8 @@ func TestCommonJSInteropIsDeterministic(t *testing.T) {
 	if len(first) != 2 || len(second) != 2 || first[1].Text != second[1].Text {
 		t.Fatalf("interop source is not deterministic:\n%q\n%q", first, second)
 	}
-	if i, j := strings.Index(first[1].Text, "a: 2"), strings.Index(first[1].Text, "z: 1"); i < 0 || j < 0 || i > j {
-		t.Fatalf("interop object keys are not sorted: %q", first[1].Text)
+	if i, j := strings.Index(first[1].Text, "export const a ="), strings.Index(first[1].Text, "export const z ="); i < 0 || j < 0 || i > j {
+		t.Fatalf("interop named exports are not sorted: %q", first[1].Text)
 	}
 }
 
@@ -426,5 +442,73 @@ func TestResolvedTypeScriptOnlyDoesNotEnableAllowJs(t *testing.T) {
 	}
 	if _, ok := cfg.CompilerOptions["allowJs"]; ok {
 		t.Fatalf("allowJs set for TypeScript-only resolution: %v", cfg.CompilerOptions)
+	}
+}
+
+func TestDetectCJSNamedExports(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"exports dot assignments", "exports.z = 1;\nexports.a = 2;\n", []string{"a", "z"}},
+		{"module exports dot assignments", "module.exports.answer = 42;\nexports.label = \"cjs\";\n", []string{"answer", "label"}},
+		{"module exports object literal", "module.exports = { alpha: 1, beta: \"two\", \"gamma\": 3 };\n", []string{"alpha", "beta", "gamma"}},
+		{"object literal with nested values", "module.exports = { list: [1, 2], obj: { deep: 1 } };\n", []string{"list", "obj"}},
+		{"string decoys ignored", "const s = \"exports.fake = 1\"; // module.exports.trick = 2\nexports.real = 3;\n", []string{"real"}},
+		{"comment decoys ignored", "// exports.comment = 1\n/* module.exports.block = 2 */\nexports.real = 3;\n", []string{"real"}},
+		{"template decoys ignored", "const t = `exports.tpl = 1`;\nexports.real = 3;\n", []string{"real"}},
+		{"comparisons are not assignments", "if (exports.x == 1) {} if (module.exports.y === 2) {}\n", nil},
+		{"reassignment of module.exports object", "module.exports = {}\nmodule.exports = { final: true }\n", []string{"final"}},
+		{"no exports", "console.log(\"nothing\");\n", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := detectCJSNamedExports(tc.src)
+			if len(got) != len(tc.want) {
+				t.Fatalf("detectCJSNamedExports(%q) = %v, want %v", tc.src, got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("detectCJSNamedExports(%q) = %v, want %v", tc.src, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestCJSWrapperAppliesByFormatAndExtension(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, text string) {
+		path := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("node_modules/cjs-pkg/plain.js", "exports.a = 1;\n")
+	write("node_modules/cjs-pkg/explicit.cjs", "exports.b = 2;\n")
+	write("node_modules/cjs-pkg/ts-cjs.ts", "exports.c = 3;\n")
+	write("node_modules/cjs-pkg/ts-esm.ts", "export const d = 4;\n")
+	write("node_modules/esm-pkg/mod.js", "export const e = 5;\n")
+	write("node_modules/esm-pkg/mod.mjs", "export const f = 6;\n")
+	cases := []struct {
+		rel    string
+		format moduleFormat
+		want   bool
+	}{
+		{"node_modules/cjs-pkg/plain.js", moduleCJS, true},
+		{"node_modules/cjs-pkg/explicit.cjs", moduleESM, true},
+		{"node_modules/cjs-pkg/ts-cjs.ts", moduleCJS, true},
+		{"node_modules/cjs-pkg/ts-esm.ts", moduleCJS, false},
+		{"node_modules/esm-pkg/mod.js", moduleESM, false},
+		{"node_modules/esm-pkg/mod.mjs", moduleCJS, false},
+	}
+	for _, tc := range cases {
+		if got := isCommonJSFile(dir, tc.rel, tc.format); got != tc.want {
+			t.Errorf("isCommonJSFile(%q, %v) = %t, want %t", tc.rel, tc.format, got, tc.want)
+		}
 	}
 }

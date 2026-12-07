@@ -18,10 +18,6 @@ import (
 var staticSpecifierPattern = regexp.MustCompile(`(?:\bfrom\s*|\bimport\s*\(?\s*|\bimport\s+)["']([^"']+)["']`)
 var jsonAttributePattern = regexp.MustCompile(`(?:\bwith|\bassert)\s*\{\s*type\s*:\s*["']json["']\s*\}`)
 
-// commonJSExportPattern recognizes the static object-export assignments that
-// can be represented without evaluating package JavaScript.
-var commonJSExportPattern = regexp.MustCompile(`(?:exports|module\.exports)\.([A-Za-z_$][A-Za-z0-9_$]*)\s*=`)
-
 // DependencyLock records the identity of one resolved package. Locks are
 // deterministic and suitable for inclusion in library manifests and source
 // hashes: the digest covers the package manifest and the bytes of every input
@@ -173,14 +169,6 @@ type resolvedModule struct {
 	text   string
 	json   bool
 	format moduleFormat
-}
-
-// exportShape records the object-shaped default binding jiti exposes for a
-// CommonJS module and the statically known values of its exports.
-type exportShape struct {
-	named    []string
-	values   map[string]string
-	defaults bool
 }
 
 // packageFormat returns the module system applied to files in a package.
@@ -619,9 +607,10 @@ func virtualModuleText(root, spec, rel string) (string, bool) {
 		return "", false
 	}
 	format := packageFormat(pkg)
-	shape := packageExportShape(root, rel, format)
-	if shape != nil {
-		return interopModuleSource(root, rel, *shape)
+	if isCommonJSFile(root, rel, format) {
+		if text, ok := cjsModuleSource(root, rel); ok {
+			return text, true
+		}
 	}
 	exports, _ := pkg["exports"].(map[string]any)
 	target, _ := exports["./"+subpath].(string)
@@ -635,97 +624,351 @@ func virtualModuleText(root, spec, rel string) (string, bool) {
 	return module.text, true
 }
 
-// packageExportShape reads CommonJS export assignments directly from the
-// resolved source. ESM files keep their real default and named exports; only
-// CommonJS needs an object-shaped default binding matching jiti's interop.
-func packageExportShape(root, rel string, format moduleFormat) *exportShape {
-	if format != moduleCJS {
-		return nil
+// isCommonJSFile reports whether a resolved entry should receive the CommonJS
+// module wrapper. A ".cjs" file is always a CommonJS candidate; a ".js" or
+// ".ts" file is one only when its package does not opt into ESM with "type":
+// "module". A candidate that uses ESM import/export syntax is really an ES
+// module even inside a CommonJS package, so it is left untouched (wrapping it
+// would place import/export inside a function body). ".mjs" is never wrapped.
+func isCommonJSFile(root, rel string, format moduleFormat) bool {
+	cjsCandidate := strings.HasSuffix(rel, ".cjs") ||
+		(format == moduleCJS && (strings.HasSuffix(rel, ".js") || strings.HasSuffix(rel, ".ts")))
+	if !cjsCandidate {
+		return false
 	}
 	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
-		return nil
+		return false
 	}
-	shape := &exportShape{}
-	values := map[string]string{}
-	for _, match := range commonJSExportPattern.FindAllStringSubmatch(string(data), -1) {
-		name := match[1]
-		if !validExportName(name) {
-			continue
-		}
-		shape.named = append(shape.named, name)
-		if value := staticExportValue(string(data), match[0]); value != "" {
-			values[name] = value
-		}
-	}
-	sort.Strings(shape.named)
-	shape.named = uniqueNames(shape.named)
-	shape.values = values
-	if len(shape.named) == 0 {
-		return nil
-	}
-	return shape
+	return !usesESModuleSyntax(string(data))
 }
 
-func uniqueNames(names []string) []string {
-	out := names[:0]
-	for i, name := range names {
-		if i == 0 || name != out[len(out)-1] {
-			out = append(out, name)
-		}
-	}
-	return out
+// esmSyntaxPattern matches an ES module import/export statement at the start of
+// a line, used to tell whether a CommonJS-package ".ts" file is really written
+// as an ES module (and therefore must not receive the CJS wrapper).
+var esmSyntaxPattern = regexp.MustCompile(`(?m)^\s*(?:import|export)[\s(*{"']`)
+
+func usesESModuleSyntax(src string) bool {
+	return esmSyntaxPattern.MatchString(src)
 }
 
-// interopModuleSource annotates a CommonJS module with jiti's object-shaped
-// default binding. Every original statement is preserved verbatim: module
-// evaluation side effects, including logging, stay in source order and run
-// before the importer's statements.
-func interopModuleSource(root, rel string, shape exportShape) (string, bool) {
+// cjsModuleSource wraps a resolved CommonJS module in the fixed Node module
+// wrapper shape. The original source runs verbatim inside a function whose
+// parameters are (module, exports, require, __filename, __dirname), so those
+// names are real bindings instead of unresolved globals. The module object's
+// final module.exports becomes the default export, and named re-exports
+// detected statically (cjs-module-lexer style) are re-exposed as ESM named
+// exports so `import { x } from "pkg"` resolves. The wrapper is assigned to a
+// variable, so the module body is evaluated during initialization, before any
+// importer reads its exports.
+func cjsModuleSource(root, rel string) (string, bool) {
 	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
 		return "", false
 	}
 	src := string(data)
+	named := detectCJSNamedExports(src)
+	filename := filepath.ToSlash(rel)
+	dirname := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
 	var b strings.Builder
+	b.WriteString("const __ts2goCJSModule = { exports: {} };\n")
+	b.WriteString("const __ts2goCJSRequire = function () {\n")
+	b.WriteString("\tthrow \"ts2go: require() requires a static string specifier\";\n")
+	b.WriteString("};\n")
+	b.WriteString("const __ts2goCJSExports = (function (module: any, exports: any, require: any, __filename: any, __dirname: any) {\n")
 	b.WriteString(src)
 	if !strings.HasSuffix(src, "\n") {
 		b.WriteByte('\n')
 	}
-	if len(shape.named) == 0 {
-		return b.String(), true
+	b.WriteString("return module.exports;\n")
+	fmt.Fprintf(&b, "})(__ts2goCJSModule, __ts2goCJSModule.exports, __ts2goCJSRequire, %s, %s);\n",
+		strconv.Quote(filename), strconv.Quote(dirname))
+	b.WriteString("export default __ts2goCJSExports;\n")
+	for _, name := range named {
+		fmt.Fprintf(&b, "export const %s = __ts2goCJSExports.%s;\n", name, name)
 	}
-	b.WriteString("export const __ts2goCJSExports = {\n")
-	for _, name := range shape.named {
-		value := name
-		if literal, ok := shape.values[name]; ok {
-			value = literal
-		}
-		fmt.Fprintf(&b, "  %s: %s,\n", name, value)
-	}
-	b.WriteString("};\nexport default __ts2goCJSExports;\n")
 	return b.String(), true
 }
 
-// staticExportValue renders the literal right-hand side of a CommonJS export
-// assignment. Non-literal assignments fall back to the local binding name.
-func staticExportValue(src, match string) string {
-	start := strings.Index(src, match)
-	if start < 0 {
-		return ""
+// detectCJSNamedExports statically detects the named exports a CommonJS module
+// exposes, using the shapes cjs-module-lexer recognizes: `exports.x =`,
+// `module.exports.x =`, and the object-literal keys of `module.exports = {...}`.
+// Detection is conservative and skips strings, template literals, and comments;
+// anything ambiguous is ignored, so a missed name fails closed at validation
+// (the importer's `import { x }` finds no matching export) instead of emitting
+// a wrong binding.
+func detectCJSNamedExports(src string) []string {
+	set := make(map[string]bool)
+	for i := 0; i < len(src); {
+		switch src[i] {
+		case '"', '\'':
+			i = skipJSQuoted(src, i)
+			continue
+		case '`':
+			i = skipJSTemplate(src, i)
+			continue
+		case '/':
+			if i+1 < len(src) && src[i+1] == '/' {
+				for i < len(src) && src[i] != '\n' {
+					i++
+				}
+				continue
+			}
+			if i+1 < len(src) && src[i+1] == '*' {
+				i += 2
+				for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
+					i++
+				}
+				if i+1 < len(src) {
+					i += 2
+				} else {
+					i = len(src)
+				}
+				continue
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(src[i:], "module.exports") && !jsIdentPartAt(src, i+len("module.exports")) {
+			i = scanModuleExports(src, i, set)
+			continue
+		}
+		if (i == 0 || !jsIdentPartAt(src, i-1)) && strings.HasPrefix(src[i:], "exports") && !jsIdentPartAt(src, i+len("exports")) {
+			i = scanExportsDot(src, i, set)
+			continue
+		}
+		i++
 	}
-	rest := strings.TrimSpace(src[start+len(match):])
-	if end := strings.IndexAny(rest, ";\n"); end >= 0 {
-		rest = rest[:end]
+	named := make([]string, 0, len(set))
+	for name := range set {
+		named = append(named, name)
 	}
-	rest = strings.TrimSpace(rest)
-	if len(rest) >= 2 && (rest[0] == '"' || rest[0] == '\'') && rest[len(rest)-1] == rest[0] {
-		return strconv.Quote(rest[1 : len(rest)-1])
+	sort.Strings(named)
+	return named
+}
+
+// scanModuleExports handles `module.exports.NAME =` and `module.exports = {...}`
+// beginning at the "module" of a "module.exports" token. It returns the index
+// just past the consumed token.
+func scanModuleExports(src string, i int, set map[string]bool) int {
+	after := i + len("module.exports")
+	j := skipJSSpace(src, after)
+	if j < len(src) && src[j] == '.' {
+		name, next := readJSIdent(src, skipJSSpace(src, j+1))
+		if name != "" && validExportName(name) && jsAssignAt(src, skipJSSpace(src, next)) {
+			set[name] = true
+		}
+		return after
 	}
-	if _, err := strconv.ParseFloat(rest, 64); err == nil {
-		return rest
+	if jsAssignAt(src, j) {
+		if k := skipJSSpace(src, j+1); k < len(src) && src[k] == '{' {
+			for _, name := range cjsObjectLiteralKeys(src, k) {
+				if validExportName(name) {
+					set[name] = true
+				}
+			}
+		}
 	}
-	return ""
+	return after
+}
+
+// scanExportsDot handles a standalone `exports.NAME =` assignment beginning at
+// the "exports" token. It returns the index just past the consumed token.
+func scanExportsDot(src string, i int, set map[string]bool) int {
+	after := i + len("exports")
+	if j := skipJSSpace(src, after); j < len(src) && src[j] == '.' {
+		name, next := readJSIdent(src, skipJSSpace(src, j+1))
+		if name != "" && validExportName(name) && jsAssignAt(src, skipJSSpace(src, next)) {
+			set[name] = true
+		}
+	}
+	return after
+}
+
+// cjsObjectLiteralKeys returns the top-level property names of the object
+// literal beginning at src[open] == '{'. It tracks nesting and string state so
+// only direct keys are reported; ambiguous content yields no key (fail closed).
+func cjsObjectLiteralKeys(src string, open int) []string {
+	if open >= len(src) || src[open] != '{' {
+		return nil
+	}
+	var keys []string
+	depth := 0
+	expectKey := true
+	for i := open; i < len(src); {
+		c := src[i]
+		switch {
+		case c == '"' || c == '\'':
+			str, next := readJSStringLit(src, i)
+			if depth == 1 && expectKey && str != "" {
+				keys = append(keys, str)
+			}
+			expectKey = false
+			i = next
+		case c == '`':
+			i = skipJSTemplate(src, i)
+			expectKey = false
+		case c == '{' || c == '(' || c == '[':
+			depth++
+			i++
+		case c == '}' || c == ')' || c == ']':
+			depth--
+			if depth == 0 {
+				return keys
+			}
+			i++
+		case c == ',':
+			if depth == 1 {
+				expectKey = true
+			}
+			i++
+		case c == ':':
+			expectKey = false
+			i++
+		case c == '.' && depth == 1 && expectKey && i+2 < len(src) && src[i+1] == '.' && src[i+2] == '.':
+			// Spread element: not a key; skip the ellipsis and keep scanning.
+			expectKey = false
+			i += 3
+		case isJSSpaceChar(c):
+			i++
+		case jsIdentStartAt(src, i):
+			name, next := readJSIdent(src, i)
+			if depth == 1 && expectKey && validExportName(name) {
+				keys = append(keys, name)
+			}
+			expectKey = false
+			i = next
+		default:
+			expectKey = false
+			i++
+		}
+	}
+	return keys
+}
+
+// jsAssignAt reports whether src[i] begins a single '=' assignment (not '==' or
+// '==='), which is how a CommonJS export assignment is distinguished from a
+// comparison.
+func jsAssignAt(src string, i int) bool {
+	return i < len(src) && src[i] == '=' && (i+1 >= len(src) || src[i+1] != '=')
+}
+
+func isJSSpaceChar(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
+}
+
+func skipJSSpace(src string, i int) int {
+	for i < len(src) && isJSSpaceChar(src[i]) {
+		i++
+	}
+	return i
+}
+
+func jsIdentStartAt(src string, i int) bool {
+	if i < 0 || i >= len(src) {
+		return false
+	}
+	c := src[i]
+	return c == '_' || c == '$' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func jsIdentPartAt(src string, i int) bool {
+	if i < 0 || i >= len(src) {
+		return false
+	}
+	c := src[i]
+	return c == '_' || c == '$' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+func readJSIdent(src string, i int) (string, int) {
+	if !jsIdentStartAt(src, i) {
+		return "", i
+	}
+	start := i
+	i++
+	for i < len(src) && jsIdentPartAt(src, i) {
+		i++
+	}
+	return src[start:i], i
+}
+
+// readJSStringLit returns the raw contents of the string literal at src[i] and
+// the index just past its closing quote. It returns ("", i) for an unterminated
+// literal. Escape sequences are not decoded; callers only use simple keys.
+func readJSStringLit(src string, i int) (string, int) {
+	quote := src[i]
+	start := i + 1
+	for j := start; j < len(src); j++ {
+		if src[j] == '\\' {
+			j++
+			continue
+		}
+		if src[j] == quote {
+			return src[start:j], j + 1
+		}
+		if src[j] == '\n' {
+			return "", i
+		}
+	}
+	return "", i
+}
+
+// skipJSQuoted returns the index just past the single- or double-quoted string
+// literal at src[i].
+func skipJSQuoted(src string, i int) int {
+	_, next := readJSStringLit(src, i)
+	if next == i {
+		return i + 1
+	}
+	return next
+}
+
+// skipJSTemplate returns the index just past the template literal at src[i],
+// correctly skipping ${...} substitutions that contain nested braces or strings.
+func skipJSTemplate(src string, i int) int {
+	i++
+	for i < len(src) {
+		switch src[i] {
+		case '\\':
+			i += 2
+		case '`':
+			return i + 1
+		case '$':
+			if i+1 < len(src) && src[i+1] == '{' {
+				i = skipJSBraced(src, i+1)
+				continue
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return i
+}
+
+// skipJSBraced returns the index just past the balanced {...} block at src[i].
+func skipJSBraced(src string, i int) int {
+	depth := 0
+	for i < len(src) {
+		switch src[i] {
+		case '{':
+			depth++
+			i++
+		case '}':
+			depth--
+			i++
+			if depth == 0 {
+				return i
+			}
+		case '"', '\'':
+			i = skipJSQuoted(src, i)
+		case '`':
+			i = skipJSTemplate(src, i)
+		default:
+			i++
+		}
+	}
+	return i
 }
 
 // materializeJSONModule converts a JSON document into a TypeScript source
