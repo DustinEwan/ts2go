@@ -366,6 +366,7 @@ func TestDynamicModuleDiagnosticsNameFormAndSpecifier(t *testing.T) {
 	}{
 		{"dynamic import", `const p = import("pkg-a");`, `import("pkg-a")`},
 		{"require", `const p = require("pkg-b");`, `require("pkg-b")`},
+		{"native addon require", `const p = require("binding.node");`, `native addon`},
 		{"import.meta property", `const u = import.meta.url;`, `import.meta.url`},
 		{"dirname", `const d = __dirname;`, `__dirname`},
 		{"filename", `const f = __filename;`, `__filename`},

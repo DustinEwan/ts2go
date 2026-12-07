@@ -930,7 +930,12 @@ func (w *walker) call(n *frontendast.Node) {
 		form = "require"
 	}
 	if form != "" {
-		w.fail("TSG1004", callee, "dynamic %s is unsupported; use a static local import", describeModuleForm(form, moduleSpecifier(n.Arguments)))
+		spec := moduleSpecifier(n.Arguments)
+		if form == "require" && strings.HasSuffix(spec, ".node") {
+			w.fail("TSG1004", callee, "require() of the native addon %s is unsupported; native addons have no Go lowering", describeModuleForm("require", spec))
+			return
+		}
+		w.fail("TSG1004", callee, "dynamic %s is unsupported; use a static local import", describeModuleForm(form, spec))
 		return
 	}
 	if callee.Kind == "Identifier" {
