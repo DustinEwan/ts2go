@@ -7,6 +7,11 @@ const path = require('path');
 const SCHEMA_VERSION = 3;
 const TYPESCRIPT_VERSION = ts.version;
 
+// Set while serializing an object-literal method shorthand, so that the
+// recursive pass over the same node emits a FunctionExpression rather than
+// re-entering the object-literal branch below.
+let objectLiteralMethodInitializer = false;
+
 function normalizePath(p) {
   return String(p).replace(/\\/g, '/').replace(/^\.\//, '');
 }
@@ -288,7 +293,25 @@ function serialize(sourceFile, checker, node, ctx) {
     case ts.SyntaxKind.Constructor:
     case ts.SyntaxKind.FunctionExpression:
     case ts.SyntaxKind.ArrowFunction:
-      out.kind = (node.kind === ts.SyntaxKind.MethodDeclaration || node.kind === ts.SyntaxKind.Constructor || node.kind === ts.SyntaxKind.ConstructorDeclaration) ? 'Method' : 'FunctionExpression';
+      // An object-literal method shorthand (`render(width) { ... }`) parses as
+      // a MethodDeclaration too, but in that position it is a property whose
+      // value is a function. Report it as the property assignment it is, so the
+      // object-literal validator sees a form it can lower instead of a class
+      // member kind it must reject. Only class members keep the 'Method' kind.
+      if (!objectLiteralMethodInitializer &&
+          node.kind === ts.SyntaxKind.MethodDeclaration &&
+          node.parent && node.parent.kind === ts.SyntaxKind.ObjectLiteralExpression) {
+        out.kind = 'PropertyAssignment';
+        child('nameNode', node.name);
+        objectLiteralMethodInitializer = true;
+        try {
+          child('initializer', node);
+        } finally {
+          objectLiteralMethodInitializer = false;
+        }
+        break;
+      }
+      out.kind = (!objectLiteralMethodInitializer && (node.kind === ts.SyntaxKind.MethodDeclaration || node.kind === ts.SyntaxKind.Constructor || node.kind === ts.SyntaxKind.ConstructorDeclaration)) ? 'Method' : 'FunctionExpression';
       if (node.kind === ts.SyntaxKind.Constructor || node.kind === ts.SyntaxKind.ConstructorDeclaration) set('name', 'constructor');
       child('nameNode', node.name);
       children('parameters', node.parameters);

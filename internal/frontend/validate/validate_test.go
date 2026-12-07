@@ -592,3 +592,56 @@ export class C {
 		t.Fatalf("want TSG3002, got %s: %s", codes(r), r.Diagnostics.Render(nil))
 	}
 }
+
+// An object-literal method shorthand is a property whose value is a function,
+// so it must be accepted in the same positions as a function-valued property.
+func TestObjectLiteralMethodShorthandAccepted(t *testing.T) {
+	for _, tt := range []struct{ name, src string }{
+		{"plain shorthand", `
+export const widget = {
+  render(width: number): string[] { return [String(width)]; },
+};`},
+		{"empty body", `
+export const widget = {
+  invalidate() {},
+};`},
+		{"return type annotation", `
+export const widget = {
+  render(width: number): string[] { return []; },
+};`},
+		{"async shorthand", `
+export const widget = {
+  async load(count: number): Promise<string> { return String(count); },
+};`},
+		{"mixed with other property forms", `
+export const widget = {
+  label: "title",
+  other: 1,
+  render(width: number): string[] { return []; },
+};`},
+		{"nested object literal", `
+export const outer = {
+  inner: {
+    render(width: number): string[] { return []; },
+  },
+};`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := validate.Validate(snapshot(t, tt.src), "main.ts")
+			if r.Diagnostics.HasErrors() {
+				t.Fatalf("unexpected diagnostics: %s", r.Diagnostics.Render(nil))
+			}
+		})
+	}
+}
+
+// Lowering the shorthand must not widen what an object literal accepts: a
+// spread property is still rejected.
+func TestObjectLiteralSpreadStillFailsClosed(t *testing.T) {
+	src := `
+export const widget = { ...{}, label: "title" };`
+	r := validate.Validate(snapshot(t, src), "main.ts")
+	if !strings.Contains(codes(r), "TSG1001") {
+		t.Fatalf("want TSG1001, got %s: %s", codes(r), r.Diagnostics.Render(nil))
+	}
+}

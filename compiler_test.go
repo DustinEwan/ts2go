@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -496,5 +497,66 @@ asyncFn().then((value) => print(value));
 	want := "sync-ok\nasync-ok\n"
 	if string(goOut) != want {
 		t.Fatalf("stdout mismatch: got %q, want %q", goOut, want)
+	}
+}
+
+// An object-literal method shorthand must lower to a callable property rather
+// than be rejected as an unsupported class member kind. Verified by building
+// and running the generated binary, so the test does not depend on the pinned
+// Node oracle being installed.
+func TestObjectLiteralMethodShorthandCompiles(t *testing.T) {
+	if _, err := tsapi.New(); err != nil {
+		t.Skipf("tsapi unavailable: %v", err)
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain unavailable")
+	}
+	src := "declare function print(value: string): void;\n" +
+		"const widget = {\n" +
+		"  label: \"title\",\n" +
+		"  render(width: number): string[] {\n" +
+		"    return [\"title\", String(width)];\n" +
+		"  },\n" +
+		"  blank() {},\n" +
+		"};\n" +
+		"print(widget.label);\n"
+
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "ts2go.json"), `{"entry":"main.ts","outDir":"build","module":"example.com/ts2go/objlitmethod","strict":true}`)
+	writeTestFile(t, filepath.Join(project, "main.ts"), src)
+	out := filepath.Join(project, "build")
+	if code := cli.Run([]string{"build", project, "-o", out, "-m", "example.com/ts2go/objlitmethod"}); code != 0 {
+		t.Fatalf("build failed with code %d", code)
+	}
+	goOut, goErr, code := runCommand(t, filepath.Join(out, "app"))
+	if code != 0 {
+		t.Fatalf("generated binary exited %d\nstderr:\n%s", code, goErr)
+	}
+	if got := string(goOut); got != "title\n" {
+		t.Fatalf("stdout mismatch: got %q, want %q", got, "title\n")
+	}
+	// The shorthand must reach the backend as a function-valued property, not
+	// as a method declaration and not as an empty placeholder.
+	var source strings.Builder
+	found := 0
+	err := filepath.WalkDir(out, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") {
+			return err
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		found++
+		source.Write(data)
+		return nil
+	})
+	if err != nil || found == 0 {
+		t.Fatalf("no generated Go sources under %s: %v", out, err)
+	}
+	for _, want := range []string{`tsgo.Key("render"), tsgo.Func(`, `tsgo.Key("blank"), tsgo.Func(`} {
+		if !strings.Contains(source.String(), want) {
+			t.Fatalf("generated Go is missing %s", want)
+		}
 	}
 }
