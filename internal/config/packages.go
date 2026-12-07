@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -57,6 +58,12 @@ func JSONSpecifier(spec string) bool {
 // exact specifier. JSON modules are materialized as TypeScript modules whose
 // default export is a frozen-shaped object literal, giving them a runtime
 // representation without evaluating arbitrary package JavaScript.
+//
+// After the top-level aliases are resolved, top-level literal require() calls
+// inside CommonJS packages are rewritten into static import bindings (see
+// rewriteCJSRequireGraph) so the module graph sees the require edges. The
+// rewrite is fail closed: computed specifiers, require cycles, and require()
+// of ES modules are hard errors.
 func ResolvePackageAliases(cfg *Config, inputs *[]source.Input) error {
 	if !cfg.AutoPackageAliases {
 		return nil
@@ -69,7 +76,7 @@ func ResolvePackageAliases(cfg *Config, inputs *[]source.Input) error {
 		if _, exists := cfg.ModuleAliases[spec]; exists {
 			continue
 		}
-		rel, lock, ok := resolveNodeModuleSpecifier(cfg.Root, spec)
+		rel, lock, _, ok := resolveNodeModuleSpecifier(cfg.Root, spec)
 		if !ok {
 			continue
 		}
@@ -101,10 +108,7 @@ func ResolvePackageAliases(cfg *Config, inputs *[]source.Input) error {
 		// the program; but a resolved entry is an explicit import target the
 		// resolver selected, so the synthesized program opts JavaScript in
 		// deterministically instead of relying on the bridge's implicit default.
-		if cfg.CompilerOptions == nil {
-			cfg.CompilerOptions = map[string]any{}
-		}
-		cfg.CompilerOptions["allowJs"] = true
+		ensureAllowJs(cfg)
 	}
 	present := make(map[string]bool, len(*inputs))
 	for _, in := range *inputs {
@@ -132,6 +136,13 @@ func ResolvePackageAliases(cfg *Config, inputs *[]source.Input) error {
 			return err
 		}
 		*inputs = append(*inputs, source.Input{Path: rel, Text: string(data)})
+	}
+	// Rewrite top-level literal require() calls inside the CommonJS packages
+	// into static import bindings so the module graph sees the edges. This
+	// runs after the inputs exist and before the locks are finalized, so the
+	// lock digests cover every file the require graph contributed.
+	if err := rewriteCJSRequireGraph(cfg, inputs, locks); err != nil {
+		return err
 	}
 	if len(locks) > 0 {
 		if err := finalizeDependencyLocks(cfg.Root, *inputs, locks); err != nil {
@@ -206,19 +217,19 @@ func validExportName(name string) bool {
 // artifact verification. Entry probing follows Node's default order: the
 // TypeScript family first, then JavaScript entries (.js/.cjs/.mjs), so
 // JS-only packages resolve instead of failing closed at validation.
-func resolveNodeModuleSpecifier(root, spec string) (string, *DependencyLock, bool) {
+func resolveNodeModuleSpecifier(root, spec string) (string, *DependencyLock, moduleFormat, bool) {
 	pkgName, subpath := splitPackageSpecifier(spec)
 	if pkgName == "" {
-		return "", nil, false
+		return "", nil, "", false
 	}
 	pkgDir := filepath.Join(root, "node_modules", filepath.FromSlash(pkgName))
 	pkgData, err := os.ReadFile(filepath.Join(pkgDir, "package.json"))
 	if err != nil {
-		return "", nil, false
+		return "", nil, "", false
 	}
 	var pkg map[string]any
 	if err := json.Unmarshal(pkgData, &pkg); err != nil {
-		return "", nil, false
+		return "", nil, "", false
 	}
 	// #imports are private to the package that declares them, never to a
 	// consumer importing the package by its public name.
@@ -230,7 +241,7 @@ func resolveNodeModuleSpecifier(root, spec string) (string, *DependencyLock, boo
 		resolved = resolveModuleTarget(pkg, pkgDir, root, spec, subpath, true)
 	}
 	if resolved == nil {
-		return "", nil, false
+		return "", nil, "", false
 	}
 	resolved.format = format
 
@@ -238,14 +249,14 @@ func resolveNodeModuleSpecifier(root, spec string) (string, *DependencyLock, boo
 	if filepath.IsAbs(resolved.path) {
 		absolute, err := filepath.Rel(root, resolved.path)
 		if err != nil || absolute == ".." || strings.HasPrefix(absolute, ".."+string(filepath.Separator)) {
-			return "", nil, false
+			return "", nil, "", false
 		}
 		rel = filepath.ToSlash(absolute)
 	} else {
 		rel = filepath.ToSlash(filepath.Clean(resolved.path))
 	}
 	if rel == ".." || strings.HasPrefix(rel, "../") {
-		return "", nil, false
+		return "", nil, "", false
 	}
 	lock := &DependencyLock{
 		Specifier: spec,
@@ -260,7 +271,7 @@ func resolveNodeModuleSpecifier(root, spec string) (string, *DependencyLock, boo
 			lock.Version = version
 		}
 	}
-	return rel, lock, true
+	return rel, lock, format, true
 }
 
 // resolveModuleTarget performs one resolution pass. The imports pass looks up
@@ -382,15 +393,13 @@ func lockFromPackageLock(root, pkgName string) (string, bool) {
 
 func finalizeDependencyLocks(root string, inputs []source.Input, locks map[string]*DependencyLock) error {
 	for _, lock := range locks {
+		// The lock covers every input the package contributed, including files
+		// reached through the require graph rather than a top-level specifier.
+		prefix := "node_modules/" + lock.Package + "/"
 		set := map[string]bool{}
 		for _, input := range inputs {
-			for _, spec := range collectStaticSpecifiers([]source.Input{input}) {
-				if spec != lock.Specifier && !strings.HasPrefix(spec, lock.Package+"/") {
-					continue
-				}
-				if rel, _, ok := resolveNodeModuleSpecifier(root, spec); ok {
-					set[rel] = true
-				}
+			if strings.HasPrefix(input.Path, prefix) {
+				set[input.Path] = true
 			}
 		}
 		set[lock.Resolved] = true
@@ -666,7 +675,13 @@ func cjsModuleSource(root, rel string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	src := string(data)
+	return cjsModuleSourceText(rel, string(data)), true
+}
+
+// cjsModuleSourceText wraps one CommonJS module source in the fixed Node
+// module wrapper shape. It is the synthesis core shared by the alias pass and
+// the require-graph rewrite.
+func cjsModuleSourceText(rel, src string) string {
 	named := detectCJSNamedExports(src)
 	filename := filepath.ToSlash(rel)
 	dirname := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
@@ -687,7 +702,378 @@ func cjsModuleSource(root, rel string) (string, bool) {
 	for _, name := range named {
 		fmt.Fprintf(&b, "export const %s = __ts2goCJSExports.%s;\n", name, name)
 	}
-	return b.String(), true
+	return b.String()
+}
+
+// ensureAllowJs opts the synthesized program into JavaScript inputs. It is
+// idempotent and safe to call from any resolution pass.
+func ensureAllowJs(cfg *Config) {
+	if cfg.CompilerOptions == nil {
+		cfg.CompilerOptions = map[string]any{}
+	}
+	cfg.CompilerOptions["allowJs"] = true
+}
+
+// cjsWrapperMarker is a token unique to the synthesized CommonJS module
+// wrapper. It identifies inputs that received the wrapper so the require
+// rewrite only touches wrapped CommonJS packages.
+const cjsWrapperMarker = "__ts2goCJSModule"
+
+// requireCallSite records one literal require("spec") call expression found at
+// the top level of a CommonJS module source.
+type requireCallSite struct {
+	start int // byte offset of the "require" token
+	end   int // byte offset just past the closing ")"
+	spec  string
+}
+
+// findTopLevelRequireCalls returns the literal require("spec") call expressions
+// that appear at the top level of src, in source order. A call counts as top
+// level when it is not nested inside any brace-delimited block and not inside
+// an expression-bodied arrow function. require() calls with computed or
+// non-string specifiers, calls nested in functions, blocks, or template
+// literals, and property accesses such as require.resolve are not reported:
+// they stay fail closed (validation reports TSG1004, and the wrapper's require
+// binding throws if one ever reaches runtime).
+func findTopLevelRequireCalls(src string) []requireCallSite {
+	var sites []requireCallSite
+	depth := 0
+	for i := 0; i < len(src); {
+		c := src[i]
+		switch {
+		case c == '"' || c == '\'':
+			i = skipJSQuoted(src, i)
+		case c == '`':
+			i = skipJSTemplate(src, i)
+		case c == '/' && i+1 < len(src) && src[i+1] == '/':
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+		case c == '/' && i+1 < len(src) && src[i+1] == '*':
+			i += 2
+			for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
+				i++
+			}
+			if i+1 < len(src) {
+				i += 2
+			} else {
+				i = len(src)
+			}
+		case c == '{':
+			depth++
+			i++
+		case c == '}':
+			depth--
+			i++
+		case c == '=' && i+1 < len(src) && src[i+1] == '>':
+			j := skipJSSpace(src, i+2)
+			if j < len(src) && src[j] == '{' {
+				i += 2
+				continue
+			}
+			i = skipJSArrowBody(src, i+2)
+		case jsIdentStartAt(src, i) && (i == 0 || !jsIdentPartAt(src, i-1)):
+			name, next := readJSIdent(src, i)
+			if name == "require" && (i == 0 || src[i-1] != '.') {
+				if site, ok := parseRequireCall(src, i, next); ok && depth == 0 {
+					sites = append(sites, site)
+				}
+			}
+			i = next
+		default:
+			i++
+		}
+	}
+	return sites
+}
+
+// parseRequireCall reports whether src[next:] begins the argument list of a
+// require call whose single argument is a string literal, and returns the call
+// site. The identifier token starts at src[start].
+func parseRequireCall(src string, start, next int) (requireCallSite, bool) {
+	j := skipJSSpace(src, next)
+	if j >= len(src) || src[j] != '(' {
+		return requireCallSite{}, false
+	}
+	k := skipJSSpace(src, j+1)
+	if k >= len(src) || (src[k] != '"' && src[k] != '\'') {
+		return requireCallSite{}, false
+	}
+	spec, after := readJSStringLit(src, k)
+	if after == k {
+		return requireCallSite{}, false
+	}
+	m := skipJSSpace(src, after)
+	if m >= len(src) || src[m] != ')' {
+		return requireCallSite{}, false
+	}
+	return requireCallSite{start: start, end: m + 1, spec: spec}, true
+}
+
+// skipJSArrowBody returns the index just past an expression-bodied arrow
+// function body beginning at src[i]. The body extends to the end of its
+// statement (';' or newline) at nesting depth zero. Delimiters inside the body
+// are balanced, so a depth-zero closing delimiter is treated as an ordinary
+// character and scanning continues; this keeps constructs such as
+// "() => (a) + require(\"x\")" inside the skipped body.
+func skipJSArrowBody(src string, i int) int {
+	i = skipJSSpace(src, i)
+	depth := 0
+	for i < len(src) {
+		c := src[i]
+		switch {
+		case c == '"' || c == '\'':
+			i = skipJSQuoted(src, i)
+		case c == '`':
+			i = skipJSTemplate(src, i)
+		case c == '/' && i+1 < len(src) && src[i+1] == '/':
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+		case c == '/' && i+1 < len(src) && src[i+1] == '*':
+			i += 2
+			for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
+				i++
+			}
+			if i+1 < len(src) {
+				i += 2
+			} else {
+				return len(src)
+			}
+		case c == '(' || c == '[' || c == '{':
+			depth++
+			i++
+		case c == ')' || c == ']' || c == '}':
+			if depth > 0 {
+				depth--
+			}
+			i++
+		case (c == ';' || c == '\n') && depth == 0:
+			return i + 1
+		default:
+			i++
+		}
+	}
+	return i
+}
+
+// rewriteCJSRequireGraph rewrites top-level literal require() calls inside the
+// CommonJS packages that already received the Node module wrapper into static
+// import bindings, so the existing module graph machinery sees the require
+// edges. Each rewritten call becomes
+//
+//	import __ts2goRequireN from "<specifier>";
+//
+// at the top of the synthesized module, and the call expression inside the
+// wrapper body is replaced by the binding. Dependencies are processed in
+// post-order (a dependency's wrapper is finalized before its dependent's
+// rewrite is emitted), and modules are visited in sorted path order, so the
+// result is deterministic.
+//
+// The rewrite is fail closed:
+//   - only literal string specifiers are rewritten; anything computed stays a
+//     require() call and fails closed downstream (TSG1004 at validation);
+//   - a require cycle is a hard error naming the cycle chain;
+//   - require() of an ES module package is a hard error;
+//   - specifiers that cannot be resolved inside node_modules are hard errors.
+func rewriteCJSRequireGraph(cfg *Config, inputs *[]source.Input, locks map[string]*DependencyLock) error {
+	r := &requireGraphRewriter{
+		root:   cfg.Root,
+		cfg:    cfg,
+		inputs: inputs,
+		locks:  locks,
+		done:   map[string]bool{},
+	}
+	rels := make([]string, 0, len(*inputs))
+	for _, in := range *inputs {
+		if isCJSWrappedInput(in) {
+			rels = append(rels, in.Path)
+		}
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		if err := r.process(rel); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isCJSWrappedInput reports whether an input is a node_modules file that
+// received the CommonJS module wrapper.
+func isCJSWrappedInput(in source.Input) bool {
+	return strings.HasPrefix(in.Path, "node_modules/") && strings.Contains(in.Text, cjsWrapperMarker)
+}
+
+type requireGraphRewriter struct {
+	root   string
+	cfg    *Config
+	inputs *[]source.Input
+	locks  map[string]*DependencyLock
+	done   map[string]bool
+	stack  []string
+}
+
+// process finalizes the input for rel: it resolves and rewrites rel's
+// top-level literal require() calls (recursing into each dependency first),
+// then stores the wrapped module text. rel is expected to exist on disk under
+// root.
+func (r *requireGraphRewriter) process(rel string) error {
+	// The cycle check runs before the done check: a module currently on the
+	// stack is a cycle even though its rewrite has not completed.
+	for i, s := range r.stack {
+		if s == rel {
+			chain := append(append([]string{}, r.stack[i:]...), rel)
+			return fmt.Errorf("require cycle detected: %s", strings.Join(chain, " -> "))
+		}
+	}
+	if r.done[rel] {
+		return nil
+	}
+	r.stack = append(r.stack, rel)
+	defer func() { r.stack = r.stack[:len(r.stack)-1] }()
+
+	data, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(rel)))
+	if err != nil {
+		return err
+	}
+	src := string(data)
+	sites := findTopLevelRequireCalls(src)
+	var imports []string
+	if len(sites) > 0 {
+		for idx, site := range sites {
+			depRel, format, err := r.resolveTarget(rel, site.spec)
+			if err != nil {
+				return fmt.Errorf("%s: require(%q): %w", rel, site.spec, err)
+			}
+			if !isCommonJSFile(r.root, depRel, format) {
+				return fmt.Errorf("%s: require(%q) resolves to the ES module %s; require() of ES modules is unsupported",
+					rel, site.spec, depRel)
+			}
+			// Post-order: the dependency's wrapper is finalized before this
+			// module's rewrite is emitted.
+			if err := r.process(depRel); err != nil {
+				return err
+			}
+			binding := fmt.Sprintf("__ts2goRequire%d", idx+1)
+			imports = append(imports, "import "+binding+" from "+strconv.Quote(site.spec)+";")
+		}
+		// Apply replacements back-to-front so earlier offsets stay valid.
+		for i := len(sites) - 1; i >= 0; i-- {
+			binding := fmt.Sprintf("__ts2goRequire%d", i+1)
+			src = src[:sites[i].start] + binding + src[sites[i].end:]
+		}
+	}
+	wrapped := cjsModuleSourceText(rel, src)
+	if len(imports) > 0 {
+		wrapped = strings.Join(imports, "\n") + "\n" + wrapped
+	}
+	r.setInput(rel, wrapped)
+	r.done[rel] = true
+	return nil
+}
+
+// resolveTarget resolves one require specifier from the package file fromRel.
+// Relative specifiers resolve against fromRel's directory; bare specifiers go
+// through the same Node-default probing as top-level imports and register a
+// module alias so the emitted import resolves. JSON targets are rejected:
+// require() of JSON has no synthesized representation yet.
+func (r *requireGraphRewriter) resolveTarget(fromRel, spec string) (string, moduleFormat, error) {
+	if spec == "" {
+		return "", "", fmt.Errorf("has an empty specifier")
+	}
+	if strings.HasPrefix(spec, ".") {
+		return resolveRelativeRequire(r.root, fromRel, spec)
+	}
+	if strings.HasPrefix(spec, "node:") || strings.HasPrefix(spec, "#") {
+		return "", "", fmt.Errorf("specifier %q is unsupported", spec)
+	}
+	if strings.HasSuffix(spec, ".json") {
+		return "", "", fmt.Errorf("require() of the JSON module %q is unsupported", spec)
+	}
+	rel, lock, format, ok := resolveNodeModuleSpecifier(r.root, spec)
+	if !ok {
+		return "", "", fmt.Errorf("specifier %q could not be resolved inside node_modules", spec)
+	}
+	if _, exists := r.cfg.ModuleAliases[spec]; !exists {
+		if err := AddModuleAliases(r.cfg, map[string]string{spec: rel}); err != nil {
+			return "", "", err
+		}
+	}
+	if lock != nil {
+		if existing := r.locks[lock.Package]; existing != nil {
+			if !strings.Contains(" "+existing.Specifier+" ", " "+spec+" ") {
+				existing.Specifier = strings.TrimSpace(existing.Specifier + " " + spec)
+			}
+		} else {
+			r.locks[lock.Package] = lock
+		}
+	}
+	return rel, format, nil
+}
+
+// setInput stores the synthesized module text for rel, appending it as a new
+// compiler input when the file was not already contributed by the alias pass.
+func (r *requireGraphRewriter) setInput(rel, text string) {
+	for i := range *r.inputs {
+		if (*r.inputs)[i].Path == rel {
+			(*r.inputs)[i].Text = text
+			return
+		}
+	}
+	*r.inputs = append(*r.inputs, source.Input{Path: rel, Text: text})
+	if isJavaScriptEntry(rel) {
+		ensureAllowJs(r.cfg)
+	}
+}
+
+// resolveRelativeRequire resolves a relative require specifier from the
+// package file fromRel. The target must stay inside node_modules; probing
+// mirrors the package resolver (TypeScript family first, then the JavaScript
+// entries, then directory indexes). JSON targets are rejected.
+func resolveRelativeRequire(root, fromRel, spec string) (string, moduleFormat, error) {
+	target := path.Join(path.Dir(fromRel), spec)
+	if target == ".." || strings.HasPrefix(target, "../") || !strings.HasPrefix(target, "node_modules/") {
+		return "", "", fmt.Errorf("resolves outside node_modules")
+	}
+	if strings.HasSuffix(target, ".json") {
+		return "", "", fmt.Errorf("require() of the JSON module %s is unsupported", target)
+	}
+	format := packageFormatAt(root, target)
+	dir, base := path.Split(target)
+	pkgDir := filepath.Join(root, filepath.FromSlash(dir))
+	for _, probe := range []func(string, string) (string, bool){firstTypeScriptFile, firstJavaScriptFile} {
+		if abs, ok := probe(pkgDir, base); ok {
+			rel, err := filepath.Rel(root, abs)
+			if err != nil {
+				return "", "", err
+			}
+			return filepath.ToSlash(filepath.Clean(rel)), format, nil
+		}
+	}
+	return "", "", fmt.Errorf("specifier %q could not be resolved relative to %s", spec, fromRel)
+}
+
+// packageFormatAt returns the module format of the nearest package.json above
+// rel, mirroring Node's "type" lookup. Without a package.json the CommonJS
+// default applies.
+func packageFormatAt(root, rel string) moduleFormat {
+	dir := path.Dir(rel)
+	for dir != "" && dir != "." && dir != "/" {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(dir), "package.json"))
+		if err == nil {
+			var pkg map[string]any
+			if err := json.Unmarshal(data, &pkg); err == nil {
+				return packageFormat(pkg)
+			}
+		}
+		parent := path.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return moduleCJS
 }
 
 // detectCJSNamedExports statically detects the named exports a CommonJS module

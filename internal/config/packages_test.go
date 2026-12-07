@@ -512,3 +512,224 @@ func TestCJSWrapperAppliesByFormatAndExtension(t *testing.T) {
 		}
 	}
 }
+
+// writeTestPackageJSON creates node_modules/<name> with the given package.json.
+func writeTestPackageJSON(t *testing.T, root, name, pkgJSON string) {
+	t.Helper()
+	dir := filepath.Join(root, "node_modules", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(pkgJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResolvePackageAliasesRewritesTopLevelRequires(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTestPackageJSON(t, root, "kit", `{"name":"kit","version":"1.0.0","exports":{".":"./index.js","./feature":"./feature.js"}}`)
+	if err := os.MkdirAll(filepath.Join(root, "node_modules", "kit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "node_modules", "kit", "index.js"), []byte(`const dep = require("./dep");
+const lib = require("helper-lib");
+exports.label = "kit";
+exports.depLabel = dep.depLabel;
+exports.libLabel = lib.libLabel;
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "node_modules", "kit", "dep.js"), []byte(`exports.depLabel = "dep";`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeTestPackageJSON(t, root, "helper-lib", `{"name":"helper-lib","version":"1.0.0","main":"./index.js"}`)
+	if err := os.WriteFile(filepath.Join(root, "node_modules", "helper-lib", "index.js"), []byte(`exports.libLabel = "lib";`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inputs := []source.Input{{Path: "main.ts", Text: "import kit from \"kit\";\n"}}
+	cfg := Config{Root: root, AutoPackageAliases: true}
+	if err := ResolvePackageAliases(&cfg, &inputs); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ModuleAliases["kit"] != "node_modules/kit/index.js" ||
+		cfg.ModuleAliases["helper-lib"] != "node_modules/helper-lib/index.js" {
+		t.Fatalf("aliases = %v", cfg.ModuleAliases)
+	}
+	if cfg.CompilerOptions["allowJs"] != true {
+		t.Fatalf("allowJs = %v, want true", cfg.CompilerOptions["allowJs"])
+	}
+	kit := inputText(inputs, "node_modules/kit/index.js")
+	if !strings.Contains(kit, "import __ts2goRequire1 from \"./dep\";") ||
+		!strings.Contains(kit, "import __ts2goRequire2 from \"helper-lib\";") {
+		t.Fatalf("kit synthesis missing import bindings:\n%s", kit)
+	}
+	if !strings.Contains(kit, "const dep = __ts2goRequire1;") ||
+		!strings.Contains(kit, "const lib = __ts2goRequire2;") {
+		t.Fatalf("kit synthesis did not replace require calls:\n%s", kit)
+	}
+	if strings.Contains(kit, "require(\"./dep\")") || strings.Contains(kit, "require(\"helper-lib\")") {
+		t.Fatalf("kit synthesis still contains require calls:\n%s", kit)
+	}
+	// The import bindings must precede the wrapper so the module graph sees
+	// the edges at module scope.
+	if !strings.HasPrefix(kit, "import ") {
+		t.Fatalf("kit synthesis does not start with imports:\n%s", kit)
+	}
+	if inputText(inputs, "node_modules/kit/dep.js") == "" ||
+		inputText(inputs, "node_modules/helper-lib/index.js") == "" {
+		t.Fatalf("require dependencies missing from inputs: %+v", inputs)
+	}
+	// Dependencies keep the wrapper and their own exports.
+	dep := inputText(inputs, "node_modules/kit/dep.js")
+	if !strings.Contains(dep, "__ts2goCJSModule") || !strings.Contains(dep, "exports.depLabel = \"dep\";") {
+		t.Fatalf("dep synthesis = %q", dep)
+	}
+	// The require-graph file is covered by the package lock.
+	lock, ok := cfg.DependencyLocks["kit"]
+	if !ok {
+		t.Fatal("kit lock missing")
+	}
+	if !containsString(lock.Inputs, "node_modules/kit/dep.js") {
+		t.Fatalf("kit lock inputs = %v, want dep.js covered", lock.Inputs)
+	}
+	if _, ok := cfg.DependencyLocks["helper-lib"]; !ok {
+		t.Fatal("helper-lib lock missing")
+	}
+}
+
+func TestResolvePackageAliasesRequireCycle(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTestPackageJSON(t, root, "cycle-a", `{"name":"cycle-a","version":"1.0.0","exports":{".":"./index.js"}}`)
+	writeTestPackageJSON(t, root, "cycle-b", `{"name":"cycle-b","version":"1.0.0","exports":{".":"./index.js"}}`)
+	if err := os.MkdirAll(filepath.Join(root, "node_modules", "cycle-a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "node_modules", "cycle-b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "node_modules", "cycle-a", "index.js"),
+		[]byte("const b = require(\"cycle-b\");\nexports.a = b;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "node_modules", "cycle-b", "index.js"),
+		[]byte("const a = require(\"cycle-a\");\nexports.b = a;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inputs := []source.Input{{Path: "main.ts", Text: "import a from \"cycle-a\";\n"}}
+	cfg := Config{Root: root, AutoPackageAliases: true}
+	err := ResolvePackageAliases(&cfg, &inputs)
+	if err == nil || !strings.Contains(err.Error(), "require cycle detected") {
+		t.Fatalf("cycle error = %v, want require cycle detected", err)
+	}
+	if !strings.Contains(err.Error(), "node_modules/cycle-a/index.js -> node_modules/cycle-b/index.js -> node_modules/cycle-a/index.js") {
+		t.Fatalf("cycle error lacks the chain: %v", err)
+	}
+}
+
+func TestResolvePackageAliasesRequireOfESMRejected(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTestPackageJSON(t, root, "req-esm", `{"name":"req-esm","version":"1.0.0","exports":{".":"./index.js"}}`)
+	writeTestPackageJSON(t, root, "esm-target", `{"name":"esm-target","version":"1.0.0","type":"module","exports":{".":"./index.js"}}`)
+	if err := os.MkdirAll(filepath.Join(root, "node_modules", "req-esm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "node_modules", "esm-target"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "node_modules", "req-esm", "index.js"),
+		[]byte("const esm = require(\"esm-target\");\nexports.value = esm;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "node_modules", "esm-target", "index.js"),
+		[]byte("export const esmLabel = \"esm\";\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inputs := []source.Input{{Path: "main.ts", Text: "import req from \"req-esm\";\n"}}
+	cfg := Config{Root: root, AutoPackageAliases: true}
+	err := ResolvePackageAliases(&cfg, &inputs)
+	if err == nil || !strings.Contains(err.Error(), "require() of ES modules is unsupported") {
+		t.Fatalf("ESM require error = %v, want fail-closed ES module diagnostic", err)
+	}
+}
+
+func TestResolvePackageAliasesRequireDynamicStaysFailClosed(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTestPackageJSON(t, root, "dyn", `{"name":"dyn","version":"1.0.0","exports":{".":"./index.js"}}`)
+	if err := os.MkdirAll(filepath.Join(root, "node_modules", "dyn"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "node_modules", "dyn", "index.js"), []byte(`const name = "./hidden";
+const computed = require(name);
+function lazy() {
+  return require("./late");
+}
+if (name) {
+  const blocked = require("./block");
+}
+exports.value = computed;
+exports.lazy = lazy;
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inputs := []source.Input{{Path: "main.ts", Text: "import dyn from \"dyn\";\n"}}
+	cfg := Config{Root: root, AutoPackageAliases: true}
+	if err := ResolvePackageAliases(&cfg, &inputs); err != nil {
+		t.Fatal(err)
+	}
+	text := inputText(inputs, "node_modules/dyn/index.js")
+	// Computed, nested, and blocked requires are not rewritten; validation
+	// reports TSG1004 for them and the wrapper binding throws at runtime.
+	if !strings.Contains(text, "require(name)") ||
+		!strings.Contains(text, "require(\"./late\")") ||
+		!strings.Contains(text, "require(\"./block\")") {
+		t.Fatalf("dynamic/nested require calls were rewritten:\n%s", text)
+	}
+	if strings.Contains(text, "__ts2goRequire") {
+		t.Fatalf("unexpected import bindings for non-literal requires:\n%s", text)
+	}
+}
+
+func TestFindTopLevelRequireCalls(t *testing.T) {
+	t.Parallel()
+	src := "// require(\"./comment\") is not a call.\n" +
+		"const a = require(\"./a\");\n" +
+		"const b = require( \"./b\" );\n" +
+		"const c = require(\"node:fs\");\n" +
+		"const d = require(computed);\n" +
+		"const e = require();\n" +
+		"const f = require.resolve(\"./f\");\n" +
+		"const g = obj.require(\"./g\");\n" +
+		"function h() { return require(\"./h\"); }\n" +
+		"const arrow = () => require(\"./arrow\");\n" +
+		"const blockArrow = () => { return require(\"./blockArrow\"); };\n" +
+		"const mixed = () => (0) + require(\"./mixed\");\n" +
+		"if (a) { const i = require(\"./i\"); }\n" +
+		"const j = require(`./template`);\n" +
+		"const k = \"require(\"./string\")\";\n" +
+		"const l = require(\"./l\");\n"
+	want := []string{"./a", "./b", "node:fs", "./l"}
+	var got []string
+	for _, site := range findTopLevelRequireCalls(src) {
+		got = append(got, site.spec)
+		text := src[site.start:site.end]
+		if !strings.HasPrefix(text, "require") || !strings.HasSuffix(text, ")") {
+			t.Fatalf("call site %q does not delimit the call expression", text)
+		}
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("sites = %v, want %v", got, want)
+	}
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}

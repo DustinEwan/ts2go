@@ -263,6 +263,75 @@ func TestModuleInteropCorpusClassification(t *testing.T) {
 	}
 }
 
+func TestCJSRequireGraphCorpusFixtures(t *testing.T) {
+	t.Setenv("TS2GO_CACHE_DIR", t.TempDir())
+	result, err := makeCoverageReport([]string{"../../testdata/corpus"}, coverageOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := make(map[string]coverageEntry, len(result.Projects))
+	for _, entry := range result.Projects {
+		byName[entry.Name] = entry
+	}
+	// Literal top-level requires inside CJS packages become static graph
+	// edges: the fixture compiles clean.
+	graph, ok := byName["cjs-require-graph"]
+	if !ok {
+		t.Fatal("corpus project cjs-require-graph missing")
+	}
+	if graph.Tier != "B" || len(graph.Codes) != 0 {
+		t.Fatalf("cjs-require-graph = %+v, want clean tier B", graph)
+	}
+	// Computed specifiers stay fail closed through validation.
+	dynamic, ok := byName["cjs-require-dynamic"]
+	if !ok {
+		t.Fatal("corpus project cjs-require-dynamic missing")
+	}
+	if dynamic.Tier != "D" || !containsCode(dynamic.Codes, "TSG1004") {
+		t.Fatalf("cjs-require-dynamic = %+v, want tier D with TSG1004", dynamic)
+	}
+	// Require cycles are explicit compile errors naming the chain.
+	cycle, ok := byName["cjs-require-cycle"]
+	if !ok {
+		t.Fatal("corpus project cjs-require-cycle missing")
+	}
+	if cycle.Tier != "D" || !containsCode(cycle.Codes, "TSG0002") {
+		t.Fatalf("cjs-require-cycle = %+v, want tier D with TSG0002", cycle)
+	}
+	if !strings.Contains(cycle.Reason, "require cycle detected") {
+		t.Fatalf("cjs-require-cycle reason = %q, want the cycle diagnostic", cycle.Reason)
+	}
+	// require() of an ES module package is fail closed.
+	esm, ok := byName["cjs-require-esm"]
+	if !ok {
+		t.Fatal("corpus project cjs-require-esm missing")
+	}
+	if esm.Tier != "D" || !containsCode(esm.Codes, "TSG0002") {
+		t.Fatalf("cjs-require-esm = %+v, want tier D with TSG0002", esm)
+	}
+	if !strings.Contains(esm.Reason, "require() of ES modules is unsupported") {
+		t.Fatalf("cjs-require-esm reason = %q, want the ES module diagnostic", esm.Reason)
+	}
+}
+
+func TestCoverageParityCJSRequireGraphFixture(t *testing.T) {
+	t.Setenv("TS2GO_COVERAGE_ALLOW_NODE_MISMATCH", "1")
+	result, err := makeCoverageReport([]string{"../../testdata/corpus/cjs-require-graph"}, coverageOptions{parity: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Projects) != 1 {
+		t.Fatalf("projects = %d, want 1", len(result.Projects))
+	}
+	entry := result.Projects[0]
+	if entry.Tier != "B" || len(entry.Codes) != 0 {
+		t.Fatalf("cjs-require-graph = %+v, want clean tier B", entry)
+	}
+	if entry.Parity != "pass" {
+		t.Fatalf("parity = %q (%s), want pass", entry.Parity, entry.ParityDetail)
+	}
+}
+
 func TestCoverageBaselineHasModuleInteropProjects(t *testing.T) {
 	data, err := os.ReadFile("../../testdata/coverage/baseline.json")
 	if err != nil {
