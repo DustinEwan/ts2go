@@ -30,7 +30,8 @@ var (
 		"setTimeout", "setInterval", "clearTimeout", "clearInterval",
 		"drain", "pending", "reset", "run",
 	}
-	tokenMembers = []string{"new", "cancel", "cancelled", "await", "assert"}
+	tokenMembers   = []string{"new", "cancel", "cancelled", "await", "assert"}
+	processMembers = []string{"env", "platform", "cwd", "exit", "argv", "pid", "version"}
 )
 
 // globals is the fail-closed catalog of compiler-visible helpers. A global
@@ -50,6 +51,7 @@ var globals = map[string]Global{
 	"Date":                    {Kind: GlobalNamespace, Members: dateMembers},
 	"TS2GO_CONFORMANCE":       {Kind: GlobalNamespace, Members: conformanceMembers},
 	"TS2GO_CANCELLATION":      {Kind: GlobalNamespace, Members: tokenMembers},
+	"process":                 {Kind: GlobalNamespace, Members: processMembers},
 }
 
 // GlobalSupported reports whether name names a compiler-visible helper.

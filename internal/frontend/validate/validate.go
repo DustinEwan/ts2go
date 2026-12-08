@@ -71,6 +71,7 @@ var allowedGlobals = map[string]bool{
 	"Math": true, "JSON": true, "Array": true,
 	"String": true, "Number": true, "Boolean": true,
 	"print": true, "console": true, "queueMicrotask": true,
+	"process": true,
 }
 
 var helperNamespaces = map[string]bool{
@@ -104,6 +105,7 @@ var namespaceMembers = map[string]map[string]bool{
 		"min": true, "pow": true, "round": true, "sqrt": true,
 	},
 	"Date":    {"now": true},
+	"process": {"env": true, "platform": true, "cwd": true, "exit": true, "argv": true, "pid": true, "version": true},
 	"JSON":    {"parse": true, "stringify": true},
 	"Array":   {"isArray": true, "from": true},
 	"String":  {"fromCharCode": true, "raw": true},
@@ -612,7 +614,7 @@ func (w *walker) expression(n *frontendast.Node) {
 			w.fail("TSG1004", n, "dynamic %s is unsupported; use a static local import", describeModuleForm("require", ""))
 			return
 		}
-		if name == "eval" || name == "process" || name == "globalThis" {
+		if name == "eval" || name == "globalThis" {
 			w.fail("TSG3001", n, "global %q is unsupported", name)
 			return
 		}
@@ -701,7 +703,7 @@ func (w *walker) expression(n *frontendast.Node) {
 		}
 		for _, a := range n.Arguments {
 			w.expression(a)
-			}
+		}
 	case "Member":
 		w.member(n)
 	case "ArrayLiteral":

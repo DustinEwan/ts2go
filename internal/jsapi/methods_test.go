@@ -95,9 +95,25 @@ func TestGlobalCatalogParity(t *testing.T) {
 			t.Errorf("catalogued global %q is not supported", name)
 		}
 	}
-	for _, name := range []string{"eval", "require", "process", "globalThis", "Proxy", "Reflect"} {
+	for _, name := range []string{"eval", "require", "globalThis", "Proxy", "Reflect"} {
 		if jsapi.GlobalSupported(name) {
 			t.Errorf("unsafe global %q is catalogued", name)
+		}
+	}
+	// process is intentionally supported as a limited global: it exposes only
+	// the safe Node-compatible surface (env/platform/cwd/exit/argv/pid/version),
+	// never require/binding/child_process. Verify the catalog matches that contract.
+	if !jsapi.GlobalSupported("process") {
+		t.Error("process should be a catalogued global")
+	}
+	for _, m := range []string{"env", "platform", "cwd", "exit", "argv", "pid", "version"} {
+		if !jsapi.GlobalNamespaceMember("process", m) {
+			t.Errorf("process.%s should be a supported member", m)
+		}
+	}
+	for _, m := range []string{"binding", "_linkedBinding", "mainModule", "loaded_modules"} {
+		if jsapi.GlobalNamespaceMember("process", m) {
+			t.Errorf("process.%s must not be exposed", m)
 		}
 	}
 	for _, ns := range []string{"TS2GO_TIMERS", "TS2GO_CONFORMANCE", "TS2GO_CANCELLATION"} {
