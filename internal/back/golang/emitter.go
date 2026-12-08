@@ -2408,8 +2408,9 @@ func (e *emitter) newExpr(n *hir.Expr) string {
 		args = append(args, e.expr(a))
 	}
 	// Date is a runtime global, not a local class: `new Date(...)` builds a
-	// Date object through the runtime constructor.
-	if n.Callee != nil && n.Callee.Kind == hir.ExprIdentifier && n.Callee.Text == "Date" && n.Callee.Symbol == "" {
+	// Date object through the runtime constructor. This matches identifier(),
+	// which already resolves any "Date" identifier to the tsgo.Date namespace.
+	if n.Callee != nil && n.Callee.Kind == hir.ExprIdentifier && n.Callee.Text == "Date" {
 		return "tsgo.NewDate(" + strings.Join(args, ", ") + ")"
 	}
 	if n.Callee != nil && n.Callee.Kind == hir.ExprIdentifier {
