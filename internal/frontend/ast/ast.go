@@ -19,6 +19,9 @@ type Snapshot struct {
 type Symbol struct {
 	Name string `json:"name"`
 	File string `json:"file"`
+	// Kind is the declaration shape the symbol names ("class" for classes
+	// today). `new` expressions use it to accept imported classes.
+	Kind string `json:"kind,omitempty"`
 }
 
 type TSDiagnostic struct {

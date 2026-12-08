@@ -89,6 +89,32 @@ var methodReceivers = map[string][]Receiver{
 	"then":    {ReceiverPromise},
 	"catch":   {ReceiverPromise},
 	"finally": {ReceiverPromise},
+	// Host-served style surfaces (Pi theme proxy). The members are provided
+	// by the host bridge; the runtime proxy fails closed with a named error
+	// when the style surface is not served in the current context.
+	"fg":            {ReceiverObject},
+	"bg":            {ReceiverObject},
+	"bold":          {ReceiverObject},
+	"italic":        {ReceiverObject},
+	"underline":     {ReceiverObject},
+	"inverse":       {ReceiverObject},
+	"strikethrough": {ReceiverObject},
+	"style":         {ReceiverObject},
+	"getFgAnsi":     {ReceiverObject},
+	"getBgAnsi":     {ReceiverObject},
+	// Date.prototype members served by the runtime Date object.
+	"getTime":              {ReceiverObject},
+	"toISOString":          {ReceiverObject},
+	"toLocaleDateString":   {ReceiverObject},
+	"toLocaleTimeString":   {ReceiverObject},
+	"getFullYear":          {ReceiverObject},
+	"getMonth":             {ReceiverObject},
+	"getDate":              {ReceiverObject},
+	"getDay":               {ReceiverObject},
+	"getHours":             {ReceiverObject},
+	"getMinutes":           {ReceiverObject},
+	"getSeconds":           {ReceiverObject},
+	"getMilliseconds":      {ReceiverObject},
 }
 
 // Supported reports whether name has a conformant runtime implementation.

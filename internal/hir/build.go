@@ -1,6 +1,7 @@
 package hir
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -260,7 +261,9 @@ func (b *Builder) expr(n *ast.Node) *Expr {
 		if n.Body != nil && n.Body.Kind != "Block" {
 			body = &Block{Span: n.Body.Span(), Statements: []*Stmt{{Kind: StmtReturn, Span: n.Body.Span(), Expr: b.expr(n.Body)}}}
 		}
-		e = &Expr{Kind: ExprFunction, Async: n.HasModifier("AsyncKeyword"), Params: b.params(n.Parameters), Body: body}
+		funcParams, funcPrelude := b.paramsWithDestructuring(n.Parameters)
+		body = prependStatements(body, funcPrelude)
+		e = &Expr{Kind: ExprFunction, Async: n.HasModifier("AsyncKeyword"), Params: funcParams, Body: body}
 	case "Template":
 		return b.template(n)
 	default:
@@ -444,6 +447,61 @@ func (b *Builder) params(nodes []*ast.Node) []*Param {
 	return out
 }
 
+// paramsWithDestructuring rewrites object binding patterns into positional
+// parameters. A pattern parameter becomes a parameter bound to a fresh
+// temporary name, and the returned prelude statements declare the pattern's
+// identifiers and read them off the temporary. The caller must prepend the
+// prelude to the function body. Patterns with element initializers or
+// computed keys stay unsupported (the validator rejects them); array
+// patterns are rejected there too.
+func (b *Builder) paramsWithDestructuring(nodes []*ast.Node) (params []*Param, prelude []*Stmt) {
+	for i, n := range nodes {
+		name := declarationName(n)
+		if name == nil || name.Kind != "ObjectPattern" {
+			params = append(params, &Param{
+				Name:     nodeName(name),
+				Symbol:   symbolOf(name),
+				Type:     declaredType(n),
+				Optional: n.Optional,
+				Rest:     n.Rest,
+				Init:     b.expr(n.Initializer),
+				Span:     n.Span(),
+			})
+			continue
+		}
+		temp := fmt.Sprintf("__ts2goDestructuredParam%d", i)
+		params = append(params, &Param{
+			Name:     temp,
+			Symbol:   temp,
+			Type:     declaredType(n),
+			Optional: n.Optional,
+			Span:     n.Span(),
+		})
+		init := &Expr{
+			Kind:   ExprIdentifier,
+			Text:   temp,
+			Symbol: temp,
+			Span:   n.Span(),
+		}
+		prelude = append(prelude, &Stmt{
+			Kind:        StmtVariable,
+			Span:        n.Span(),
+			Decls:       b.bindingDeclarations(name, false),
+			Assignments: b.bindingAssignments(name, name, init, n.Span()),
+		})
+	}
+	return params, prelude
+}
+
+// prependStatements puts statements at the front of a function body block.
+func prependStatements(body *Block, statements []*Stmt) *Block {
+	if body == nil || len(statements) == 0 {
+		return body
+	}
+	body.Statements = append(append([]*Stmt{}, statements...), body.Statements...)
+	return body
+}
+
 func (b *Builder) block(n *ast.Node) *Block {
 	if n == nil {
 		return nil
@@ -603,14 +661,16 @@ func (b *Builder) statement(n *ast.Node) *Stmt {
 			kind = DeclAmbient
 		}
 		s.Kind = StmtFunction
+		declParams, declPrelude := b.paramsWithDestructuring(n.Parameters)
+		declBody := prependStatements(b.block(n.Body), declPrelude)
 		s.Decl = &Decl{
 			Kind:     kind,
 			Name:     nodeName(declarationName(n)),
 			Symbol:   symbolOf(declarationName(n)),
 			Type:     declaredType(n),
 			Async:    n.HasModifier("AsyncKeyword"),
-			Params:   b.params(n.Parameters),
-			Body:     b.block(n.Body),
+			Params:   declParams,
+			Body:     declBody,
 			Span:     n.Span(),
 			Exported: n.HasModifier("ExportKeyword") || n.HasModifier("DefaultKeyword"),
 			Ambient:  kind == DeclAmbient,
@@ -638,8 +698,9 @@ func (b *Builder) statement(n *ast.Node) *Stmt {
 			case "Method":
 				member.Kind = DeclMethod
 				member.Async = m.HasModifier("AsyncKeyword")
-				member.Params = b.params(m.Parameters)
-				member.Body = b.block(m.Body)
+				methodParams, methodPrelude := b.paramsWithDestructuring(m.Parameters)
+				member.Params = methodParams
+				member.Body = prependStatements(b.block(m.Body), methodPrelude)
 			default:
 				continue
 			}

@@ -317,6 +317,45 @@ for (const { key: id, label } of items) { }
 	}
 }
 
+func TestHIRLowersDestructuredParameters(t *testing.T) {
+	p := build(t, `
+declare function use(fn: (value: { expanded: boolean; width?: number }) => string): void;
+use(({ expanded, width }) => String(expanded) + String(width));
+`)
+	if len(p.Files) != 1 || len(p.Files[0].Statements) != 2 {
+		t.Fatalf("unexpected HIR shape: %+v", p.Files)
+	}
+	stmt := p.Files[0].Statements[1]
+	if stmt.Kind != hir.StmtExpression || stmt.Expr == nil || stmt.Expr.Kind != hir.ExprCall || len(stmt.Expr.Args) != 1 {
+		t.Fatalf("expected a call with one function argument: %+v", stmt)
+	}
+	fn := stmt.Expr.Args[0]
+	if fn.Kind != hir.ExprFunction || fn.Body == nil {
+		t.Fatalf("expected a function expression: %+v", fn)
+	}
+	if len(fn.Params) != 1 || fn.Params[0].Name != "__ts2goDestructuredParam0" {
+		t.Fatalf("pattern parameter was not bound to a temporary: %+v", fn.Params)
+	}
+	if len(fn.Body.Statements) != 2 || fn.Body.Statements[0].Kind != hir.StmtVariable {
+		t.Fatalf("body is missing the destructuring prelude: %+v", fn.Body.Statements)
+	}
+	prelude := fn.Body.Statements[0]
+	if len(prelude.Decls) != 2 || prelude.Decls[0].Name != "expanded" || prelude.Decls[1].Name != "width" {
+		t.Fatalf("prelude declarations missing: %+v", prelude.Decls)
+	}
+	for i, want := range []struct{ name, key string }{{"expanded", "expanded"}, {"width", "width"}} {
+		assignment := prelude.Assignments[i]
+		if assignment.Kind != hir.JSAssign || assignment.Left == nil || assignment.Left.Text != want.name ||
+			assignment.Right == nil || assignment.Right.Kind != hir.ExprMember || assignment.Right.Name != want.key {
+			t.Fatalf("prelude assignment %d: want %s reading %s, got %+v", i, want.name, want.key, assignment)
+		}
+		obj := assignment.Right.Object
+		if obj == nil || obj.Kind != hir.ExprIdentifier || obj.Text != "__ts2goDestructuredParam0" {
+			t.Fatalf("prelude member does not read the temporary parameter: %+v", assignment.Right)
+		}
+	}
+}
+
 func TestHIRLowersSpreadArgumentsAndElements(t *testing.T) {
 	p := build(t, `
 declare function print(value: string): void;

@@ -585,6 +585,18 @@ function symbolOf(node, checker, ctx) {
   return symbolID(symbol, ctx);
 }
 
+function symbolKind(symbol) {
+  const declarations = symbol.declarations || (symbol.valueDeclaration ? [symbol.valueDeclaration] : []);
+  for (const declaration of declarations) {
+    if (!declaration || !declaration.kind) continue;
+    if (declaration.kind === ts.SyntaxKind.ClassDeclaration ||
+        declaration.kind === ts.SyntaxKind.ClassExpression) {
+      return 'class';
+    }
+  }
+  return '';
+}
+
 function symbolID(symbol, ctx) {
   if (ctx.symbolIDs.has(symbol)) return ctx.symbolIDs.get(symbol);
   const id = 's' + (ctx.symbolIDs.size + 1);
@@ -592,6 +604,7 @@ function symbolID(symbol, ctx) {
   ctx.symbols[id] = {
     name: symbol.getName(),
     file: symbol.valueDeclaration ? ctx.displayPath(symbol.valueDeclaration.getSourceFile().fileName) : '',
+    kind: symbolKind(symbol),
   };
   return id;
 }

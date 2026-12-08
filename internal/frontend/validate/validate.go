@@ -553,8 +553,36 @@ func (w *walker) statement(n *frontendast.Node) {
 func (w *walker) parameters(params []*frontendast.Node) {
 	for _, p := range params {
 		name := declarationName(p)
-		if name != nil && (name.Kind == "ObjectPattern" || name.Kind == "ArrayPattern") {
-			w.fail("TSG1001", name, "destructured parameters are unsupported")
+		if name != nil && name.Kind == "ArrayPattern" {
+			w.fail("TSG1001", name, "array destructured parameters are unsupported")
+			continue
+		}
+		if name != nil && name.Kind == "ObjectPattern" {
+			for _, element := range name.Elements {
+				if element == nil {
+					continue
+				}
+				if element.Initializer != nil {
+					w.fail("TSG1001", element, "destructured parameters with defaults are unsupported")
+					continue
+				}
+				if element.Computed {
+					w.fail("TSG1001", element, "computed destructured parameter keys are unsupported")
+					continue
+				}
+				if element.Rest {
+					w.fail("TSG1001", element, "rest destructured parameters are unsupported")
+					continue
+				}
+				if inner := declarationName(element); inner != nil && inner.Kind != "Identifier" {
+					w.fail("TSG1001", inner, "nested destructured parameters are unsupported")
+					continue
+				}
+				w.declare(declarationName(element), DeclParameter)
+			}
+			if p.Initializer != nil {
+				w.noAwait(func() { w.expression(p.Initializer) })
+			}
 			continue
 		}
 		w.declare(name, DeclParameter)
@@ -653,13 +681,27 @@ func (w *walker) expression(n *frontendast.Node) {
 		w.call(n)
 	case "New":
 		target := n.Callee
-		if target == nil || target.Symbol == "" || w.decls[target.Symbol].Kind != DeclClass {
-			w.fail("TSG2001", n, "`new` is only supported for local class declarations")
+		if target == nil || target.Symbol == "" {
+			w.fail("TSG2001", n, "`new` requires a constructor target")
+			return
+		}
+		// Local class declarations validate through the scope table; imported
+		// classes arrive as DeclVariable, so consult the symbol table's
+		// declaration kind (resolved across module boundaries) for those.
+		// The runtime global Date is constructable without either.
+		if n.Callee.Kind == "Identifier" && nodeName(n.Callee) == "Date" {
+			// Allowed: Date is the runtime's Date constructor.
+		} else if d, ok := w.decls[target.Symbol]; ok && d.Kind == DeclClass {
+			// Local class: allowed.
+		} else if sym, ok := w.syms[target.Symbol]; ok && sym.Kind == "class" {
+			// Imported class: allowed.
+		} else {
+			w.fail("TSG2001", n, "`new` is only supported for class declarations")
 			return
 		}
 		for _, a := range n.Arguments {
 			w.expression(a)
-		}
+			}
 	case "Member":
 		w.member(n)
 	case "ArrayLiteral":
