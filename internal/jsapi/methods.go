@@ -85,6 +85,8 @@ var methodReceivers = map[string][]Receiver{
 	"propertyIsEnumerable": {ReceiverObject},
 	"toString":             {ReceiverObject, ReceiverArray, ReceiverFunction, ReceiverMap, ReceiverSet},
 	"valueOf":              {ReceiverObject, ReceiverArray, ReceiverMap, ReceiverSet},
+	// Object static methods
+	"fromEntries": {ReceiverObject},
 	// Function.prototype
 	"call":  {ReceiverFunction},
 	"apply": {ReceiverFunction},

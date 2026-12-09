@@ -1963,6 +1963,17 @@ func (e *emitter) member(n *hir.Expr) string {
 			case "MIN_VALUE":
 				return "tsgo.NumberMinValue"
 			}
+		case "Object":
+			switch name {
+			case "fromEntries":
+				return "tsgo.Native(tsgo.ObjectFromEntries)"
+			case "entries":
+				return "tsgo.Native(tsgo.ObjectEntries)"
+			case "keys":
+				return "tsgo.Native(tsgo.ObjectKeys)"
+			case "values":
+				return "tsgo.Native(tsgo.ObjectValues)"
+			}
 		}
 	}
 	return fmt.Sprintf("tsgo.Get(%s, %s)", obj, key)
@@ -2389,6 +2400,17 @@ func (e *emitter) call(n *hir.Expr) string {
 				return "tsgo.StringFromCharCode(" + argList + ")"
 			case "raw":
 				return "tsgo.StringRaw(" + argList + ")"
+			}
+		case "Object":
+			switch callee.Name {
+			case "fromEntries":
+				return "tsgo.ObjectFromEntries(" + argList + ")"
+			case "entries":
+				return "tsgo.ObjectEntries(" + argList + ")"
+			case "keys":
+				return "tsgo.ObjectKeys(" + argList + ")"
+			case "values":
+				return "tsgo.ObjectValues(" + argList + ")"
 			}
 		}
 		if argList == "" {
