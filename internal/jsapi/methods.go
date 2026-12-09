@@ -48,6 +48,7 @@ var methodReceivers = map[string][]Receiver{
 	"padStart":          {ReceiverString},
 	"padEnd":            {ReceiverString},
 	"match":             {ReceiverString},
+	"localeCompare":     {ReceiverString},
 	"test":              {ReceiverRegExp},
 	// Array.prototype
 	"push":          {ReceiverArray},
@@ -103,18 +104,18 @@ var methodReceivers = map[string][]Receiver{
 	"getFgAnsi":     {ReceiverObject},
 	"getBgAnsi":     {ReceiverObject},
 	// Date.prototype members served by the runtime Date object.
-	"getTime":              {ReceiverObject},
-	"toISOString":          {ReceiverObject},
-	"toLocaleDateString":   {ReceiverObject},
-	"toLocaleTimeString":   {ReceiverObject},
-	"getFullYear":          {ReceiverObject},
-	"getMonth":             {ReceiverObject},
-	"getDate":              {ReceiverObject},
-	"getDay":               {ReceiverObject},
-	"getHours":             {ReceiverObject},
-	"getMinutes":           {ReceiverObject},
-	"getSeconds":           {ReceiverObject},
-	"getMilliseconds":      {ReceiverObject},
+	"getTime":            {ReceiverObject},
+	"toISOString":        {ReceiverObject},
+	"toLocaleDateString": {ReceiverObject},
+	"toLocaleTimeString": {ReceiverObject},
+	"getFullYear":        {ReceiverObject},
+	"getMonth":           {ReceiverObject},
+	"getDate":            {ReceiverObject},
+	"getDay":             {ReceiverObject},
+	"getHours":           {ReceiverObject},
+	"getMinutes":         {ReceiverObject},
+	"getSeconds":         {ReceiverObject},
+	"getMilliseconds":    {ReceiverObject},
 }
 
 // Supported reports whether name has a conformant runtime implementation.
