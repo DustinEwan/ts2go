@@ -121,6 +121,7 @@ var methodReceivers = map[string][]Receiver{
 	"toISOString":        {ReceiverObject},
 	"toLocaleDateString": {ReceiverObject},
 	"toLocaleTimeString": {ReceiverObject},
+	"toTimeString":       {ReceiverObject},
 	"getFullYear":        {ReceiverObject},
 	"getMonth":           {ReceiverObject},
 	"getDate":            {ReceiverObject},
@@ -129,6 +130,9 @@ var methodReceivers = map[string][]Receiver{
 	"getMinutes":         {ReceiverObject},
 	"getSeconds":         {ReceiverObject},
 	"getMilliseconds":    {ReceiverObject},
+	"setTime":            {ReceiverObject},
+	"setDate":            {ReceiverObject},
+	"setHours":           {ReceiverObject},
 }
 
 // Supported reports whether name has a conformant runtime implementation.
