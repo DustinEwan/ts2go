@@ -1905,7 +1905,7 @@ func (e *emitter) member(n *hir.Expr) string {
 				return "tsgo.MathSQRT1_2"
 			case "SQRT2":
 				return "tsgo.MathSQRT2"
-			case "abs", "ceil", "floor", "max", "min", "pow", "round", "sqrt":
+			case "abs", "ceil", "exp", "floor", "log", "max", "min", "pow", "random", "round", "sqrt":
 				return "tsgo.Native(tsgo.Math" + capitalize(name) + ")"
 			}
 		case "JSON":

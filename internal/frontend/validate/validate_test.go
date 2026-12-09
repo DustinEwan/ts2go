@@ -341,6 +341,20 @@ func TestArrayDestructuringSupported(t *testing.T) {
 	}
 }
 
+func TestArrayDestructuringDefaultsSupported(t *testing.T) {
+	r := validate.Validate(snapshot(t, "const [a, b = 5] = [1]; const c = a + b;"), "main.ts")
+	if strings.Contains(codes(r), "TSG1001") {
+		t.Fatalf("array destructuring with defaults should be supported: %s", r.Diagnostics.Render(nil))
+	}
+}
+
+func TestMathLogExpRandomAccepted(t *testing.T) {
+	r := validate.Validate(snapshot(t, "declare function print(value: number): void;\nprint(Math.log(1));\nprint(Math.exp(0));\nprint(Math.random());\n"), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("Math.log/exp/random should be accepted: %s", r.Diagnostics.Render(nil))
+	}
+}
+
 func TestModuleFormsFailClosedWithPreciseDiagnostics(t *testing.T) {
 	tests := []struct {
 		name string

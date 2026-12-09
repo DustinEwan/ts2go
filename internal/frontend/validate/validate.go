@@ -101,8 +101,8 @@ var namespaceMembers = map[string]map[string]bool{
 		"PI": true, "E": true, "LN10": true, "LN2": true,
 		"LOG10E": true, "LOG2E": true, "SQRT1_2": true, "SQRT2": true,
 		// Methods implemented in runtime/tsgo/globals.go.
-		"abs": true, "ceil": true, "floor": true, "max": true,
-		"min": true, "pow": true, "round": true, "sqrt": true, "trunc": true,
+		"abs": true, "ceil": true, "exp": true, "floor": true, "log": true, "max": true,
+		"min": true, "pow": true, "random": true, "round": true, "sqrt": true, "trunc": true,
 	},
 	"Date":    {"now": true},
 	"process": {"env": true, "platform": true, "cwd": true, "exit": true, "argv": true, "pid": true, "version": true},
@@ -295,7 +295,8 @@ func (w *walker) bindingElements(n *frontendast.Node, context string, code strin
 
 // arrayBindingElements validates an array binding pattern, declaring each
 // positional identifier binding. Rest bindings are allowed (they capture the
-// tail); default values, nested patterns, and computed targets stay unsupported.
+// tail); default values are lowered by the HIR builder; nested patterns and
+// computed targets stay unsupported.
 func (w *walker) arrayBindingElements(n *frontendast.Node, context string) {
 	if n == nil || n.Kind != "ArrayPattern" {
 		return
@@ -309,8 +310,9 @@ func (w *walker) arrayBindingElements(n *frontendast.Node, context string) {
 		}
 		name := declarationName(element)
 		if element.Initializer != nil {
-			w.fail("TSG1001", element, "default values are unsupported in %s array bindings", context)
-			continue
+			// A default value is allowed; the HIR builder lowers it to a
+			// conditional so the default only applies when the slot is undefined.
+			w.expression(element.Initializer)
 		}
 		if name == nil || name.Kind != "Identifier" {
 			w.fail("TSG1001", element, "%s array binding requires an identifier", context)

@@ -203,6 +203,18 @@ func TestMathGlobals(t *testing.T) {
 	if n := tsgo.MathPow(tsgo.Number(2), tsgo.Number(10)).ToNumber(); n != 1024 {
 		t.Errorf("Math.pow = %v", n)
 	}
+	if n := tsgo.MathLog(tsgo.Number(1)).ToNumber(); n != 0 {
+		t.Errorf("Math.log(1) = %v", n)
+	}
+	if n := tsgo.MathExp(tsgo.Number(0)).ToNumber(); n != 1 {
+		t.Errorf("Math.exp(0) = %v", n)
+	}
+	if r := tsgo.MathRandom().ToNumber(); r < 0 || r >= 1 {
+		t.Errorf("Math.random() = %v, want [0,1)", r)
+	}
+	if got := tsgo.CallMethod(tsgo.Math, "log", tsgo.Number(1)).ToNumber(); got != 0 {
+		t.Errorf("Math object log = %v", got)
+	}
 	if got := tsgo.CallMethod(tsgo.Math, "abs", tsgo.Number(-4)).ToNumber(); got != 4 {
 		t.Errorf("Math object method = %v", got)
 	}

@@ -642,12 +642,43 @@ func (b *Builder) arrayBindingAssignments(pattern, source *ast.Node, init *Expr,
 				Span:   element.Span(),
 			}
 		} else {
-			right = &Expr{
+			member := &Expr{
 				Kind:     ExprMember,
 				Object:   init,
 				Computed: &Expr{Kind: ExprNumber, Text: strconv.Itoa(i), Type: "number", Span: element.Span()},
 				Type:     declaredType(element),
 				Span:     element.Span(),
+			}
+			if element.Initializer != nil {
+				// A default applies only when the slot is undefined, matching JS
+				// destructuring: left = (init[i] === undefined) ? <default> : init[i].
+				// The source is read twice; the caller already re-reads it per element
+				// and array sources are side-effect-free in practice.
+				cond := &Expr{
+					Kind: JSStrictEqual,
+					Left: &Expr{
+						Kind:     ExprMember,
+						Object:   init,
+						Computed: &Expr{Kind: ExprNumber, Text: strconv.Itoa(i), Type: "number", Span: element.Span()},
+						Type:     declaredType(element),
+						Span:     element.Span(),
+					},
+					Right: &Expr{Kind: ExprUndefined, Type: "undefined", Span: element.Span()},
+					Type:  "boolean",
+					Span:  element.Span(),
+				}
+				cond.TypeID = b.typeID(cond.Type)
+				cond.Left.TypeID = b.typeID(cond.Left.Type)
+				right = &Expr{
+					Kind:      ExprConditional,
+					Condition: cond,
+					WhenTrue:  b.expr(element.Initializer),
+					WhenFalse: member,
+					Type:      declaredType(element),
+					Span:      element.Span(),
+				}
+			} else {
+				right = member
 			}
 		}
 		right.TypeID = b.typeID(right.Type)
