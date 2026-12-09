@@ -582,6 +582,86 @@ func (b *Builder) bindingDeclarations(pattern *ast.Node, exported bool) []*Decl 
 	return decls
 }
 
+// arrayBindingDeclarations declares the identifiers bound by an array pattern.
+func (b *Builder) arrayBindingDeclarations(pattern *ast.Node, exported bool) []*Decl {
+	var decls []*Decl
+	for _, element := range pattern.Elements {
+		if element == nil || element.Kind != "BindingElement" {
+			continue
+		}
+		name := declarationName(element)
+		if name == nil || name.Kind != "Identifier" {
+			continue
+		}
+		decls = append(decls, &Decl{
+			Kind:     DeclVariable,
+			Name:     nodeName(name),
+			Symbol:   symbolOf(name),
+			Type:     declaredType(element),
+			Span:     element.Span(),
+			Exported: exported,
+		})
+	}
+	return decls
+}
+
+// arrayBindingAssignments lowers an array binding pattern into positional
+// assignments source[i]; a rest element captures source.slice(i). Holes advance
+// the index without producing a binding. The caller builds the source
+// expression once; each assignment reads that same expression.
+func (b *Builder) arrayBindingAssignments(pattern, source *ast.Node, init *Expr, span source.Span) []*Expr {
+	var assignments []*Expr
+	for i, element := range pattern.Elements {
+		if element == nil || element.Kind != "BindingElement" {
+			continue // elision: no binding, but the positional slot still counts
+		}
+		name := declarationName(element)
+		if name == nil || name.Kind != "Identifier" {
+			continue
+		}
+		var right *Expr
+		if element.Rest {
+			callee := &Expr{Kind: ExprMember, Object: init, Name: "slice", Type: "Array<any>", Span: element.Span()}
+			callee.TypeID = b.typeID(callee.Type)
+			right = &Expr{
+				Kind:   ExprCall,
+				Callee: callee,
+				Args:   []*Expr{{Kind: ExprNumber, Text: strconv.Itoa(i), Type: "number", Span: element.Span()}},
+				Type:   declaredType(element),
+				Span:   element.Span(),
+			}
+		} else {
+			right = &Expr{
+				Kind:     ExprMember,
+				Object:   init,
+				Computed: &Expr{Kind: ExprNumber, Text: strconv.Itoa(i), Type: "number", Span: element.Span()},
+				Type:     declaredType(element),
+				Span:     element.Span(),
+			}
+		}
+		right.TypeID = b.typeID(right.Type)
+		left := &Expr{
+			Kind:   ExprIdentifier,
+			Text:   nodeName(name),
+			Symbol: symbolOf(name),
+			Type:   declaredType(element),
+			Span:   element.Span(),
+		}
+		left.TypeID = b.typeID(left.Type)
+		assign := &Expr{
+			Kind:     JSAssign,
+			Operator: "=",
+			Left:     left,
+			Right:    right,
+			Type:     declaredType(element),
+			Span:     element.Span(),
+		}
+		assign.TypeID = b.typeID(assign.Type)
+		assignments = append(assignments, assign)
+	}
+	return assignments
+}
+
 // forOfBinding lowers a for-of initializer. Object patterns declare the loop
 // value once and bind each property in the loop body through assignments.
 func (b *Builder) forOfBinding(left *ast.Node, right *ast.Node, span source.Span) *Stmt {
@@ -638,6 +718,12 @@ func (b *Builder) statement(n *ast.Node) *Stmt {
 					init := b.expr(d.Initializer)
 					s.Decls = append(s.Decls, b.bindingDeclarations(name, exported)...)
 					s.Assignments = append(s.Assignments, b.bindingAssignments(name, d.Initializer, init, d.Span())...)
+					continue
+				}
+				if name != nil && name.Kind == "ArrayPattern" {
+					init := b.expr(d.Initializer)
+					s.Decls = append(s.Decls, b.arrayBindingDeclarations(name, exported)...)
+					s.Assignments = append(s.Assignments, b.arrayBindingAssignments(name, d.Initializer, init, d.Span())...)
 					continue
 				}
 				decl := &Decl{

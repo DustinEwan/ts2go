@@ -293,6 +293,33 @@ func (w *walker) bindingElements(n *frontendast.Node, context string, code strin
 	return elements
 }
 
+// arrayBindingElements validates an array binding pattern, declaring each
+// positional identifier binding. Rest bindings are allowed (they capture the
+// tail); default values, nested patterns, and computed targets stay unsupported.
+func (w *walker) arrayBindingElements(n *frontendast.Node, context string) {
+	if n == nil || n.Kind != "ArrayPattern" {
+		return
+	}
+	for _, element := range n.Elements {
+		if element == nil || element.Kind != "BindingElement" {
+			// Elision (hole) or unsupported element: no binding, but it still
+			// occupies a positional slot, which the index-based lowering accounts
+			// for by element position.
+			continue
+		}
+		name := declarationName(element)
+		if element.Initializer != nil {
+			w.fail("TSG1001", element, "default values are unsupported in %s array bindings", context)
+			continue
+		}
+		if name == nil || name.Kind != "Identifier" {
+			w.fail("TSG1001", element, "%s array binding requires an identifier", context)
+			continue
+		}
+		w.declare(name, DeclVariable)
+	}
+}
+
 func (w *walker) statement(n *frontendast.Node) {
 	if n == nil {
 		return
@@ -302,14 +329,14 @@ func (w *walker) statement(n *frontendast.Node) {
 		if n.DeclarationList != nil {
 			for _, d := range n.DeclarationList.Declarations {
 				name := declarationName(d)
-				if name != nil && name.Kind == "ArrayPattern" {
-					w.fail("TSG1001", name, "destructuring declarations are unsupported")
-					continue
-				}
-				for _, element := range w.bindingElements(name, "declaration", "TSG1001") {
-					w.declare(declarationName(element), DeclVariable)
-				}
-				if name == nil || name.Kind != "ObjectPattern" {
+				switch {
+				case name != nil && name.Kind == "ArrayPattern":
+					w.arrayBindingElements(name, "declaration")
+				case name != nil && name.Kind == "ObjectPattern":
+					for _, element := range w.bindingElements(name, "declaration", "TSG1001") {
+						w.declare(declarationName(element), DeclVariable)
+					}
+				default:
 					w.declare(name, DeclVariable)
 				}
 				if d.Initializer != nil {

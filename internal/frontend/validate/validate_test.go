@@ -291,7 +291,6 @@ func nameOfSymbol(t *testing.T, r validate.Result, name string) string {
 
 func TestUnsupportedObjectBindingsFailClosed(t *testing.T) {
 	for _, tt := range []struct{ name, src, code string }{
-		{"array declaration", "const [a] = [1];", "TSG1001"},
 		{"array for-of", "for (const [a] of [[1]]) {}", "TSG1002"},
 		{"rest declaration", "const value: any = {}; const { a, ...rest } = value;", "TSG1001"},
 		{"rest for-of", "const value: any = {}; for (const { a, ...rest } of [value]) {}", "TSG1002"},
@@ -321,7 +320,6 @@ func TestUnsupportedFeaturesFailClosed(t *testing.T) {
 		{"await in parameter default", "async function f(x: number = await Promise.resolve(1)) {}", "TSG4001"},
 		{"await in class field", "class C { v = await Promise.resolve(1); } export {};", "TSG4001"},
 		{"eval", "const x = eval(\"1\");", "TSG3001"},
-		{"array destructuring", "const [a] = [1];", "TSG1001"},
 		{"dynamic import", "import(\"x\");", "TSG1004"},
 		{"JSON.parse non-function reviver", "const x = JSON.parse('{}', 1);", "TSG0001"},
 		{"JSON.parse extra argument", "const x = JSON.parse('{}', (key: string, value: any) => value, 3);", "TSG0001"},
@@ -333,6 +331,13 @@ func TestUnsupportedFeaturesFailClosed(t *testing.T) {
 				t.Fatalf("want %s, got %s: %s", tt.code, codes(r), r.Diagnostics.Render(nil))
 			}
 		})
+	}
+}
+
+func TestArrayDestructuringSupported(t *testing.T) {
+	r := validate.Validate(snapshot(t, "const [a, b] = [1, 2]; const c = a + b;"), "main.ts")
+	if strings.Contains(codes(r), "TSG1001") {
+		t.Fatalf("array destructuring should be supported: %s", r.Diagnostics.Render(nil))
 	}
 }
 
