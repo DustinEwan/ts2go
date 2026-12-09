@@ -2285,6 +2285,8 @@ func (e *emitter) call(n *hir.Expr) string {
 		switch objName {
 		case "Math":
 			return "tsgo.Math" + capitalize(callee.Name) + "(" + argList + ")"
+		case "Number":
+			return "tsgo.Number" + capitalize(callee.Name) + "(" + argList + ")"
 		case "JSON":
 			switch callee.Name {
 			case "stringify":

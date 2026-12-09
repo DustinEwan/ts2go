@@ -111,8 +111,8 @@ var namespaceMembers = map[string]map[string]bool{
 	"String":  {"fromCharCode": true, "raw": true},
 	"console": {"log": true, "error": true, "warn": true, "info": true},
 	"Promise": {"resolve": true, "reject": true, "all": true, "race": true},
-	// Number and Boolean have function-call shims but no member shims.
-	"Number":  {},
+	// Number exposes static predicate/parse members; Boolean has none.
+	"Number":  {"isNaN": true, "isInteger": true, "isFinite": true, "parseInt": true, "parseFloat": true},
 	"Boolean": {},
 }
 
