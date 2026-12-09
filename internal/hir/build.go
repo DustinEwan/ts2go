@@ -159,6 +159,17 @@ func (b *Builder) expr(n *ast.Node) *Expr {
 		if n.Operator == "+=" {
 			return b.compoundAdd(n)
 		}
+		// Logical assignment operators desugar to the matching logical operator
+		// applied to an assignment: the left operand is tested, and when it
+		// passes the gate it is assigned the right-hand value. The result is the
+		// surviving left value (or the assigned value when the gate passes).
+		switch n.Operator {
+		case "??=", "||=", "&&=":
+			left := b.expr(n.Left)
+			assign := &Expr{Kind: JSAssign, Operator: "=", Left: b.expr(n.Left), Right: b.expr(n.Right)}
+			logical := map[string]string{"??=": JSNullish, "||=": JSLogicalOr, "&&=": JSLogicalAnd}[n.Operator]
+			return &Expr{Kind: logical, Operator: n.Operator[:2], Left: left, Right: assign}
+		}
 		kind, ok := BinaryKind(n.Operator)
 		if !ok {
 			return nil

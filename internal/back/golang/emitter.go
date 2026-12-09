@@ -849,6 +849,7 @@ func (e *emitter) emitClassDeclaration(d *hir.Decl) {
 	e.line("func %s(args ...tsgo.Value) tsgo.Value {", ctor)
 	e.indent++
 	e.line("this := tsgo.NewObject()")
+	e.line("tsgo.SetConstructor(this, %s)", classVar)
 	for _, m := range d.Members {
 		switch m.Kind {
 		case hir.DeclProperty:
@@ -924,6 +925,21 @@ func (e *emitter) emitInitializers() {
 				e.line("%s = tsgo.Func(func(this tsgo.Value, args ...tsgo.Value) tsgo.Value {", name)
 				e.indent++
 				e.line("return %s__fn(args...)", name)
+				e.indent--
+				e.line("})")
+			case hir.StmtClass:
+				if stmt.Decl == nil {
+					continue
+				}
+				// Assign the class value object so `instanceof` can resolve
+				// membership. The emitted ctor closure captures this variable by
+				// reference, so it observes the assignment made here.
+				classVar := e.classValueName(stmt.Decl)
+				ctor := classVar + "__ctor"
+				e.loc(stmt.Decl.Span)
+				e.line("%s = tsgo.Func(func(this tsgo.Value, args ...tsgo.Value) tsgo.Value {", classVar)
+				e.indent++
+				e.line("return %s(args...)", ctor)
 				e.indent--
 				e.line("})")
 			case hir.StmtVariable:

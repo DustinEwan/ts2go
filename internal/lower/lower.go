@@ -41,6 +41,7 @@ var runtimeOps = map[string]string{
 	hir.JSLogicalAnd:    "LogicalAnd",
 	hir.JSLogicalOr:     "LogicalOr",
 	hir.JSNullish:       "NullishCoalesce",
+	hir.JSInstanceOf:    "InstanceOf",
 	hir.JSOptionalGet:   "OptionalGet",
 	hir.JSOptionalCall:  "OptionalCall",
 	hir.JSRegExpLiteral: "RegExpValue",

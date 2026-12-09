@@ -102,7 +102,7 @@ var namespaceMembers = map[string]map[string]bool{
 		"LOG10E": true, "LOG2E": true, "SQRT1_2": true, "SQRT2": true,
 		// Methods implemented in runtime/tsgo/globals.go.
 		"abs": true, "ceil": true, "floor": true, "max": true,
-		"min": true, "pow": true, "round": true, "sqrt": true,
+		"min": true, "pow": true, "round": true, "sqrt": true, "trunc": true,
 	},
 	"Date":    {"now": true},
 	"process": {"env": true, "platform": true, "cwd": true, "exit": true, "argv": true, "pid": true, "version": true},
@@ -666,7 +666,7 @@ func (w *walker) expression(n *frontendast.Node) {
 	case "Binary":
 		switch n.Operator {
 		case "+", "-", "*", "/", "%", "**", "===", "!==", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "??",
-			"&", "|", "^", "<<", ">>", ">>>", "+=":
+			"&", "|", "^", "<<", ">>", ">>>", "+=", "instanceof", "??=", "||=", "&&=":
 		case "=":
 			w.expression(n.Left)
 		default:
