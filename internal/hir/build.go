@@ -845,6 +845,11 @@ func (b *Builder) statement(n *ast.Node) *Stmt {
 		if n.HasModifier("DeclareKeyword") {
 			kind = DeclAmbient
 		}
+		if n.Body == nil && kind != DeclAmbient {
+			// An overload signature (no body) has no runtime presence; the
+			// implementation with the body is the only emitted declaration.
+			return nil
+		}
 		s.Kind = StmtFunction
 		declParams, declPrelude := b.paramsWithDestructuring(n.Parameters)
 		declBody := prependStatements(b.block(n.Body), declPrelude)
