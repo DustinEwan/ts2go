@@ -458,17 +458,16 @@ func (b *Builder) params(nodes []*ast.Node) []*Param {
 	return out
 }
 
-// paramsWithDestructuring rewrites object binding patterns into positional
+// paramsWithDestructuring rewrites binding patterns into positional
 // parameters. A pattern parameter becomes a parameter bound to a fresh
 // temporary name, and the returned prelude statements declare the pattern's
 // identifiers and read them off the temporary. The caller must prepend the
-// prelude to the function body. Patterns with element initializers or
-// computed keys stay unsupported (the validator rejects them); array
-// patterns are rejected there too.
+// prelude to the function body. Computed keys stay unsupported (the validator
+// rejects them); object and array patterns are both lowered here.
 func (b *Builder) paramsWithDestructuring(nodes []*ast.Node) (params []*Param, prelude []*Stmt) {
 	for i, n := range nodes {
 		name := declarationName(n)
-		if name == nil || name.Kind != "ObjectPattern" {
+		if name == nil || (name.Kind != "ObjectPattern" && name.Kind != "ArrayPattern") {
 			params = append(params, &Param{
 				Name:     nodeName(name),
 				Symbol:   symbolOf(name),
@@ -494,11 +493,20 @@ func (b *Builder) paramsWithDestructuring(nodes []*ast.Node) (params []*Param, p
 			Symbol: temp,
 			Span:   n.Span(),
 		}
+		var decls []*Decl
+		var assignments []*Expr
+		if name.Kind == "ArrayPattern" {
+			decls = b.arrayBindingDeclarations(name, false)
+			assignments = b.arrayBindingAssignments(name, name, init, n.Span())
+		} else {
+			decls = b.bindingDeclarations(name, false)
+			assignments = b.bindingAssignments(name, name, init, n.Span())
+		}
 		prelude = append(prelude, &Stmt{
 			Kind:        StmtVariable,
 			Span:        n.Span(),
-			Decls:       b.bindingDeclarations(name, false),
-			Assignments: b.bindingAssignments(name, name, init, n.Span()),
+			Decls:       decls,
+			Assignments: assignments,
 		})
 	}
 	return params, prelude

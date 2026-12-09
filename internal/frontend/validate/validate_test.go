@@ -361,6 +361,13 @@ func TestArrayDestructuringForOfDefaultsSupported(t *testing.T) {
 	}
 }
 
+func TestArrayDestructuredParametersSupported(t *testing.T) {
+	r := validate.Validate(snapshot(t, "function first([a, b]: [number, number]): number { return a + b; }\nfunction withDefault([a, b = 1]: [number, (number | undefined)?]): number { return a + b; }\nfunction withRest([a, ...rest]: [number, ...number[]]): number { return a + rest.length; }\n"), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("array destructured parameters should be supported: %s", r.Diagnostics.Render(nil))
+	}
+}
+
 func TestMathLogExpRandomAccepted(t *testing.T) {
 	r := validate.Validate(snapshot(t, "declare function print(value: number): void;\nprint(Math.log(1));\nprint(Math.exp(0));\nprint(Math.random());\n"), "main.ts")
 	if r.Diagnostics.HasErrors() {

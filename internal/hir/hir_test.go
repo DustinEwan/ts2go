@@ -390,6 +390,53 @@ use(({ expanded, width }) => String(expanded) + String(width));
 	}
 }
 
+func TestHIRLowersArrayDestructuredParameters(t *testing.T) {
+	p := build(t, `
+declare function use(fn: (v: [number, number]) => number): void;
+use(([a, b]) => a + b);
+`)
+	if len(p.Files) != 1 || len(p.Files[0].Statements) != 2 {
+		t.Fatalf("unexpected HIR shape: %+v", p.Files)
+	}
+	call := p.Files[0].Statements[1].Expr
+	if call == nil || call.Kind != hir.ExprCall || len(call.Args) != 1 {
+		t.Fatalf("call was not preserved: %+v", p.Files[0].Statements[1])
+	}
+	fn := call.Args[0]
+	if fn == nil || fn.Kind != hir.ExprFunction {
+		t.Fatalf("want function expression, got %+v", fn)
+	}
+	if len(fn.Params) != 1 || fn.Params[0].Name != "__ts2goDestructuredParam0" {
+		t.Fatalf("array parameter was not rewritten to a temporary: %+v", fn.Params)
+	}
+	if len(fn.Body.Statements) < 2 {
+		t.Fatalf("prelude was not inserted: %+v", fn.Body)
+	}
+	prelude := fn.Body.Statements[0]
+	if prelude.Kind != hir.StmtVariable || len(prelude.Decls) != 2 {
+		t.Fatalf("prelude is not a 2-name declaration: %+v", prelude)
+	}
+	if prelude.Decls[0].Name != "a" || prelude.Decls[1].Name != "b" {
+		t.Fatalf("unexpected declared names: %+v", prelude.Decls)
+	}
+	if len(prelude.Assignments) != 2 {
+		t.Fatalf("unexpected assignments: %+v", prelude.Assignments)
+	}
+	for i, want := range []struct{ name, index string }{{"a", "0"}, {"b", "1"}} {
+		assignment := prelude.Assignments[i]
+		if assignment.Kind != hir.JSAssign || assignment.Left == nil || assignment.Left.Text != want.name {
+			t.Fatalf("assignment %d: want %s, got %+v", i, want.name, assignment)
+		}
+		right := assignment.Right
+		if right.Kind != hir.ExprMember || right.Object == nil || right.Object.Kind != hir.ExprIdentifier || right.Object.Text != "__ts2goDestructuredParam0" {
+			t.Fatalf("assignment %d does not read the temporary parameter: %+v", i, right)
+		}
+		if right.Computed == nil || right.Computed.Kind != hir.ExprNumber || right.Computed.Text != want.index {
+			t.Fatalf("assignment %d: want index %s, got %+v", i, want.index, right.Computed)
+		}
+	}
+}
+
 func TestHIRLowersSpreadArgumentsAndElements(t *testing.T) {
 	p := build(t, `
 declare function print(value: string): void;

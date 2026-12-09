@@ -592,7 +592,7 @@ func (w *walker) parameters(params []*frontendast.Node) {
 	for _, p := range params {
 		name := declarationName(p)
 		if name != nil && name.Kind == "ArrayPattern" {
-			w.fail("TSG1001", name, "array destructured parameters are unsupported")
+			w.arrayBindingElements(name, "parameter")
 			continue
 		}
 		if name != nil && name.Kind == "ObjectPattern" {
