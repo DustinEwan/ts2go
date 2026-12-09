@@ -853,10 +853,17 @@ func (b *Builder) statement(n *ast.Node) *Stmt {
 		s.Kind = StmtFunction
 		declParams, declPrelude := b.paramsWithDestructuring(n.Parameters)
 		declBody := prependStatements(b.block(n.Body), declPrelude)
+		// An anonymous `export default function` has no name node, so the symbol
+		// must come from the declaration node itself; otherwise the function is
+		// emitted under the fallback name while importers resolve the real symbol.
+		declSymbol := symbolOf(declarationName(n))
+		if declSymbol == "" {
+			declSymbol = symbolOf(n)
+		}
 		s.Decl = &Decl{
 			Kind:     kind,
 			Name:     nodeName(declarationName(n)),
-			Symbol:   symbolOf(declarationName(n)),
+			Symbol:   declSymbol,
 			Type:     declaredType(n),
 			Async:    n.HasModifier("AsyncKeyword"),
 			Params:   declParams,

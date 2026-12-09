@@ -719,7 +719,7 @@ func (e *emitter) emitFileDeclarations(f *hir.File) {
 	for _, stmt := range f.Statements {
 		switch stmt.Kind {
 		case hir.StmtFunction:
-			if stmt.Decl != nil && !stmt.Decl.Ambient && stmt.Decl.Name != "" {
+			if stmt.Decl != nil && !stmt.Decl.Ambient && (stmt.Decl.Name != "" || stmt.Decl.Symbol != "") {
 				e.line("var %s tsgo.Value", e.valueName(stmt.Decl.Symbol, stmt.Decl.Name))
 			}
 			e.emitFunctionDeclaration(stmt.Decl, false)

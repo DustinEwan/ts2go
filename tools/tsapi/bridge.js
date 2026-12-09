@@ -328,6 +328,24 @@ function serialize(sourceFile, checker, node, ctx) {
       out.modifiers = modifiers() || [];
       if (node.asteriskToken) out.modifiers.push('AsteriskToken');
       if (node.type) set('typeText', node.type.getText(sourceFile));
+      // An anonymous `export default function` has no name node, so the symbol
+      // must be resolved from the module's default export; otherwise the
+      // function is emitted under a fallback name while importers resolve the
+      // real default-export symbol.
+      if (!node.name && (out.modifiers || []).includes('DefaultKeyword') && !out.symbol) {
+        try {
+          const moduleSymbol = checker.getSymbolAtLocation(sourceFile);
+          if (moduleSymbol) {
+            const exports = checker.getExportsOfModule(moduleSymbol);
+            for (const exp of exports) {
+              if (exp.getName() === 'default' || exp.escapedName === 'default') {
+                out.symbol = symbolID(exp, ctx);
+                break;
+              }
+            }
+          }
+        } catch (_) {}
+      }
       break;
     case ts.SyntaxKind.Parameter:
       out.kind = 'Parameter';
