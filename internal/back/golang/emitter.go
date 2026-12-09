@@ -2417,6 +2417,17 @@ func (e *emitter) newExpr(n *hir.Expr) string {
 	if n.Callee != nil && n.Callee.Kind == hir.ExprIdentifier && n.Callee.Text == "Date" {
 		return "tsgo.NewDate(" + strings.Join(args, ", ") + ")"
 	}
+	// Map/Set/WeakMap are runtime constructors lowered to tsgo.NewMap etc.
+	if n.Callee != nil && n.Callee.Kind == hir.ExprIdentifier {
+		switch n.Callee.Text {
+		case "Map":
+			return "tsgo.NewMap(" + strings.Join(args, ", ") + ")"
+		case "Set":
+			return "tsgo.NewSet(" + strings.Join(args, ", ") + ")"
+		case "WeakMap":
+			return "tsgo.NewWeakMap(" + strings.Join(args, ", ") + ")"
+		}
+	}
 	if n.Callee != nil && n.Callee.Kind == hir.ExprIdentifier {
 		return e.valueName(n.Callee.Symbol, n.Callee.Text) + "__ctor(" + strings.Join(args, ", ") + ")"
 	}

@@ -693,6 +693,8 @@ func (w *walker) expression(n *frontendast.Node) {
 		// The runtime global Date is constructable without either.
 		if n.Callee.Kind == "Identifier" && nodeName(n.Callee) == "Date" {
 			// Allowed: Date is the runtime's Date constructor.
+		} else if n.Callee.Kind == "Identifier" && runtimeConstructable(nodeName(n.Callee)) {
+			// Allowed: Map/Set/WeakMap/URL/RegExp/Promise are runtime constructors.
 		} else if d, ok := w.decls[target.Symbol]; ok && d.Kind == DeclClass {
 			// Local class: allowed.
 		} else if sym, ok := w.syms[target.Symbol]; ok && sym.Kind == "class" {
@@ -1035,4 +1037,14 @@ func (w *walker) spreadExpression(n *frontendast.Node) {
 		return
 	}
 	w.expression(n)
+}
+
+// runtimeConstructable reports whether name is a runtime-provided constructor
+// that `new X(...)` may target without a local/imported class declaration.
+func runtimeConstructable(name string) bool {
+	switch name {
+	case "Map", "Set", "WeakMap":
+		return true
+	}
+	return false
 }
