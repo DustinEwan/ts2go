@@ -35,6 +35,46 @@ func TestIteratorOverArraysAndStrings(t *testing.T) {
 	}
 }
 
+func TestIteratorOverSet(t *testing.T) {
+	s := tsgo.NewSet(tsgo.NewArray(tsgo.String("a"), tsgo.String("b"), tsgo.String("c")))
+	got := tsgo.SpreadValues(s)
+	if len(got) != 3 {
+		t.Fatalf("SpreadValues len = %d, want 3", len(got))
+	}
+	wantSpread := [][]uint16{{'a'}, {'b'}, {'c'}}
+	for i, w := range wantSpread {
+		if !reflect.DeepEqual(got[i].UTF16(), w) {
+			t.Fatalf("SpreadValues[%d] = %v, want %v", i, got[i], w)
+		}
+	}
+	it := tsgo.NewIterator(s)
+	var seen [][]uint16
+	for {
+		result := tsgo.IteratorNext(it)
+		if tsgo.IteratorDone(result) {
+			break
+		}
+		seen = append(seen, tsgo.IteratorValue(result).UTF16())
+	}
+	if !reflect.DeepEqual(seen, wantSpread) {
+		t.Fatalf("set iteration = %v, want %v", seen, wantSpread)
+	}
+}
+
+func TestIteratorOverSetBuiltByAdd(t *testing.T) {
+	s := tsgo.NewSet()
+	tsgo.CallMethod(s, "add", tsgo.String("x"))
+	tsgo.CallMethod(s, "add", tsgo.String("y"))
+	tsgo.CallMethod(s, "add", tsgo.String("x")) // duplicate ignored
+	got := tsgo.SpreadValues(s)
+	if len(got) != 2 {
+		t.Fatalf("SpreadValues len = %d, want 2", len(got))
+	}
+	if !reflect.DeepEqual(got[0].UTF16(), []uint16{'x'}) || !reflect.DeepEqual(got[1].UTF16(), []uint16{'y'}) {
+		t.Fatalf("set iteration = %v", got)
+	}
+}
+
 func TestIteratorOverNextObjectAndCleanup(t *testing.T) {
 	var closed int
 	var index int
