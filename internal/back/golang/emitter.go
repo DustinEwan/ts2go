@@ -2426,6 +2426,8 @@ func (e *emitter) newExpr(n *hir.Expr) string {
 			return "tsgo.NewSet(" + strings.Join(args, ", ") + ")"
 		case "WeakMap":
 			return "tsgo.NewWeakMap(" + strings.Join(args, ", ") + ")"
+		case "Promise":
+			return "tsgo.NewPromise(" + strings.Join(args, ", ") + ")"
 		}
 	}
 	if n.Callee != nil && n.Callee.Kind == hir.ExprIdentifier {
