@@ -1906,6 +1906,18 @@ func (e *emitter) identifier(n *hir.Expr) string {
 		return "tsgo.ErrorCtor"
 	case "process":
 		return "tsgo.Process"
+	case "parseInt":
+		return "tsgo.Native(tsgo.GlobalParseInt)"
+	case "parseFloat":
+		return "tsgo.Native(tsgo.GlobalParseFloat)"
+	case "isNaN":
+		return "tsgo.Native(tsgo.GlobalIsNaN)"
+	case "isFinite":
+		return "tsgo.Native(tsgo.GlobalIsFinite)"
+	case "Math":
+		return "tsgo.Math"
+	case "JSON":
+		return "tsgo.JSON"
 	}
 	value := e.valueName(n.Symbol, name)
 	if e.numericSymbols[n.Symbol] {
