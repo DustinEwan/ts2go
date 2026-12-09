@@ -519,6 +519,9 @@ func (a *asyncGen) tryStmt(s *hir.Stmt, k func()) {
 			a.e.line("}, func(reason tsgo.Value) tsgo.Value { return %s(reason) })) {", bodyThrow)
 			a.runFinally(k)
 			a.e.line("}")
+			// The try body completed without throwing: run the continuation so a
+			// surrounding loop or statement proceeds to its next step.
+			a.runFinally(k)
 		})
 		return
 	}
