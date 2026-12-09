@@ -668,7 +668,7 @@ func (w *walker) expression(n *frontendast.Node) {
 	case "Binary":
 		switch n.Operator {
 		case "+", "-", "*", "/", "%", "**", "===", "!==", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "??",
-			"&", "|", "^", "<<", ">>", ">>>", "+=", "instanceof", "??=", "||=", "&&=":
+			"&", "|", "^", "<<", ">>", ">>>", "+=", "instanceof", "in", "??=", "||=", "&&=":
 		case "=":
 			w.expression(n.Left)
 		default:
@@ -820,8 +820,10 @@ func (w *walker) expression(n *frontendast.Node) {
 
 // compoundAddTarget accepts references that can be read and written twice
 // without re-evaluating side effects: identifiers, this, and member chains
-// with literal computed keys.
+// with literal or identifier computed keys. Non-null assertions and
+// parentheses wrapping the target are transparent.
 func compoundAddTarget(n *frontendast.Node) bool {
+	n = unwrapAssignmentTarget(n)
 	if n == nil {
 		return false
 	}
@@ -835,10 +837,20 @@ func compoundAddTarget(n *frontendast.Node) bool {
 		if !n.Computed {
 			return true
 		}
-		key := n.ComputedExpr
-		return key != nil && (key.Kind == "NumericLiteral" || key.Kind == "StringLiteral")
+		key := unwrapAssignmentTarget(n.ComputedExpr)
+		return key != nil && (key.Kind == "NumericLiteral" || key.Kind == "StringLiteral" || key.Kind == "Identifier")
 	}
 	return false
+}
+
+// unwrapAssignmentTarget removes non-null assertions and parentheses. They are
+// transparent to assignment targets and do not introduce side effects, so the
+// emitted read/write lands on the expression they wrap.
+func unwrapAssignmentTarget(n *frontendast.Node) *frontendast.Node {
+	for n != nil && (n.Kind == "Parenthesized" || n.Kind == "TypeWrapper") {
+		n = n.Expression
+	}
+	return n
 }
 
 // updateTarget accepts assignment targets that can be read and written without

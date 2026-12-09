@@ -59,3 +59,35 @@ func TestStringMatchUsesDeterministicRegExp(t *testing.T) {
 		t.Error("match should return null when there is no match")
 	}
 }
+
+func TestInOperatorChecksObjectMembership(t *testing.T) {
+	obj := tsgo.NewObject()
+	tsgo.Set(obj, tsgo.String("a"), tsgo.Number(1))
+	tsgo.Set(obj, tsgo.String("b"), tsgo.Number(2))
+
+	if !tsgo.In(tsgo.String("a"), obj).ToBoolean() {
+		t.Error(`"a" in obj should be true`)
+	}
+	if !tsgo.In(tsgo.String("b"), obj).ToBoolean() {
+		t.Error(`"b" in obj should be true`)
+	}
+	if tsgo.In(tsgo.String("zz"), obj).ToBoolean() {
+		t.Error(`"zz" in obj should be false`)
+	}
+
+	arr := tsgo.NewArray(tsgo.Number(10), tsgo.Number(20), tsgo.Number(30))
+	if !tsgo.In(tsgo.Number(1), arr).ToBoolean() {
+		t.Error("1 in arr should be true (index exists)")
+	}
+	if tsgo.In(tsgo.Number(5), arr).ToBoolean() {
+		t.Error("5 in arr should be false (index out of range)")
+	}
+	if !tsgo.In(tsgo.String("length"), arr).ToBoolean() {
+		t.Error(`"length" in arr should be true`)
+	}
+
+	// A non-object right operand is not an error; membership is false.
+	if tsgo.In(tsgo.String("a"), tsgo.Number(5)).ToBoolean() {
+		t.Error(`"a" in 5 should be false`)
+	}
+}

@@ -44,6 +44,26 @@ print(String(add(1, 2) == "3"));
 	}
 }
 
+func TestHIRLowersInOperator(t *testing.T) {
+	p := build(t, `
+function hasA(): boolean { return "a" in { x: 1 }; }
+`)
+	if len(p.Files) != 1 || len(p.Files[0].Statements) != 1 {
+		t.Fatalf("unexpected HIR shape: %+v", p.Files)
+	}
+	fn := p.Files[0].Statements[0]
+	if fn.Kind != hir.StmtFunction || fn.Decl.Body == nil {
+		t.Fatalf("function statement missing")
+	}
+	ret := fn.Decl.Body.Statements[0]
+	if ret.Kind != hir.StmtReturn || ret.Expr == nil || ret.Expr.Kind != hir.JSIn {
+		t.Fatalf("want JS.In for 'in' operator, got %+v", ret.Expr)
+	}
+	if ret.Expr.Operator != "in" {
+		t.Fatalf("JS.In should carry the 'in' operator, got %q", ret.Expr.Operator)
+	}
+}
+
 func TestHIRMarksAsyncFunctionsAndAwait(t *testing.T) {
 	p := build(t, `
 async function f(): Promise<number> { await Promise.resolve(0); return 1; }

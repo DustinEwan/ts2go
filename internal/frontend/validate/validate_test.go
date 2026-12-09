@@ -375,6 +375,20 @@ func TestMathLogExpRandomAccepted(t *testing.T) {
 	}
 }
 
+func TestInOperatorSupported(t *testing.T) {
+	r := validate.Validate(snapshot(t, "declare function print(value: boolean): void;\nconst obj: Record<string, number> = { a: 1, b: 2 };\nprint(\"a\" in obj);\nprint(\"zz\" in obj);\nprint(1 in [10, 20]);\n"), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("in operator should be supported: %s", r.Diagnostics.Render(nil))
+	}
+}
+
+func TestComputedKeyCompoundAssignmentSupported(t *testing.T) {
+	r := validate.Validate(snapshot(t, "const usage: Record<string, number> = {};\nconst key = \"a\";\nusage[key] = 0;\nusage[key]! += 1;\nusage[key]!++;\nusage[\"literal\"] += 2;\n"), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("computed-key compound assignment should be supported: %s", r.Diagnostics.Render(nil))
+	}
+}
+
 func TestModuleFormsFailClosedWithPreciseDiagnostics(t *testing.T) {
 	tests := []struct {
 		name string

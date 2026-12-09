@@ -67,6 +67,7 @@ const (
 	JSRegExpTest    = "JS.RegExpTest"
 	JSNullish       = "JS.NullishCoalesce"
 	JSInstanceOf    = "JS.InstanceOf"
+	JSIn            = "JS.In"
 	JSOptionalGet   = "JS.OptionalGet"
 	JSOptionalCall  = "JS.OptionalCall"
 )
@@ -79,6 +80,7 @@ var binaryOps = map[string]string{
 	"&": JSBitAnd, "|": JSBitOr, "^": JSBitXor,
 	"<<": JSLeftShift, ">>": JSRightShift, ">>>": JSUnsignedShift,
 	"instanceof": JSInstanceOf,
+	"in":         JSIn,
 }
 
 var unaryOps = map[string]string{

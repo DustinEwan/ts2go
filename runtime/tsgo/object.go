@@ -774,6 +774,27 @@ func InstanceOf(left, right Value) Value {
 	return Bool(false)
 }
 
+// In implements the JavaScript `in` operator. It reports whether the key
+// (left) is present in the object (right). ts2go has no prototype chain, so
+// this checks own properties, array indices, and built-in members only.
+func In(left, right Value) Value {
+	switch right.kind {
+	case KindObject, KindArray, KindFunction:
+	default:
+		return Bool(false)
+	}
+	key := propertyKey(left)
+	// An out-of-range numeric index is not an array member, even though
+	// property access on it yields undefined.
+	if right.kind == KindArray {
+		if i, ok := arrayIndex(key); ok {
+			return Bool(i >= 0 && i < right.array.length)
+		}
+	}
+	_, ok := getMember(right, key)
+	return Bool(ok)
+}
+
 // SetConstructor stamps a class instance with the value object of its class so
 // that InstanceOf can resolve `instanceof` membership. The emitted class
 // constructor calls this on the freshly created `this`.
