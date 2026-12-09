@@ -416,7 +416,8 @@ func (w *walker) statement(n *frontendast.Node) {
 					w.fail("TSG4001", m, "async generators are unsupported")
 					continue
 				}
-				if hasModifier(m, "GetAccessorKeyword") || hasModifier(m, "SetAccessorKeyword") {
+				if hasModifier(m, "GetAccessorKeyword") || hasModifier(m, "SetAccessorKeyword") ||
+					hasModifier(m, "GetAccessor") || hasModifier(m, "SetAccessor") {
 					w.fail("TSG2001", m, "getters and setters are unsupported")
 					continue
 				}
