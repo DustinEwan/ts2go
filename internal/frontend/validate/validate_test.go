@@ -291,7 +291,6 @@ func nameOfSymbol(t *testing.T, r validate.Result, name string) string {
 
 func TestUnsupportedObjectBindingsFailClosed(t *testing.T) {
 	for _, tt := range []struct{ name, src, code string }{
-		{"array for-of", "for (const [a] of [[1]]) {}", "TSG1002"},
 		{"rest declaration", "const value: any = {}; const { a, ...rest } = value;", "TSG1001"},
 		{"rest for-of", "const value: any = {}; for (const { a, ...rest } of [value]) {}", "TSG1002"},
 		{"default declaration", "const value: any = {}; const { a = 1 } = value;", "TSG1001"},
@@ -345,6 +344,20 @@ func TestArrayDestructuringDefaultsSupported(t *testing.T) {
 	r := validate.Validate(snapshot(t, "const [a, b = 5] = [1]; const c = a + b;"), "main.ts")
 	if strings.Contains(codes(r), "TSG1001") {
 		t.Fatalf("array destructuring with defaults should be supported: %s", r.Diagnostics.Render(nil))
+	}
+}
+
+func TestArrayDestructuringForOfSupported(t *testing.T) {
+	r := validate.Validate(snapshot(t, "for (const [a, b] of [[1, 2]]) { const c = a + b; }"), "main.ts")
+	if strings.Contains(codes(r), "TSG1002") {
+		t.Fatalf("array destructuring for-of should be supported: %s", r.Diagnostics.Render(nil))
+	}
+}
+
+func TestArrayDestructuringForOfDefaultsSupported(t *testing.T) {
+	r := validate.Validate(snapshot(t, "for (const [a, b = 9] of [[1]]) { const c = a + b; }"), "main.ts")
+	if strings.Contains(codes(r), "TSG1002") {
+		t.Fatalf("array destructuring for-of with defaults should be supported: %s", r.Diagnostics.Render(nil))
 	}
 }
 

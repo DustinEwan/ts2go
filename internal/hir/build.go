@@ -717,6 +717,19 @@ func (b *Builder) forOfBinding(left *ast.Node, right *ast.Node, span source.Span
 	var assignments []*Expr
 	for _, d := range left.Declarations {
 		name := declarationName(d)
+		if name != nil && name.Kind == "ArrayPattern" {
+			loopValue := &Decl{
+				Kind: DeclVariable,
+				Name: "__ts2goLoopValue",
+				Type: declaredType(name),
+				Span: d.Span(),
+			}
+			decls = append(decls, loopValue)
+			decls = append(decls, b.arrayBindingDeclarations(name, false)...)
+			init := &Expr{Kind: ExprIdentifier, Text: loopValue.Name, Span: d.Span()}
+			assignments = append(assignments, b.arrayBindingAssignments(name, nil, init, d.Span())...)
+			continue
+		}
 		if name == nil || name.Kind != "ObjectPattern" {
 			decls = append(decls, &Decl{
 				Kind:   DeclVariable,

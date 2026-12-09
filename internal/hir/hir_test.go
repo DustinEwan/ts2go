@@ -317,6 +317,40 @@ for (const { key: id, label } of items) { }
 	}
 }
 
+func TestHIRLowersArrayDestructuringForOf(t *testing.T) {
+	p := build(t, `
+for (const [a, b] of [[1, 2]]) { }
+`)
+	if len(p.Files) != 1 || len(p.Files[0].Statements) < 1 {
+		t.Fatalf("unexpected HIR shape: %+v", p.Files)
+	}
+	loop := p.Files[0].Statements[0]
+	if loop.Kind != hir.StmtForOf || loop.ForOfInit == nil || loop.ForOfInit.Kind != hir.StmtVariable {
+		t.Fatalf("array for-of missing variable initializer: %+v", loop)
+	}
+	decls := loop.ForOfInit.Decls
+	if len(decls) != 3 || decls[0].Name != "__ts2goLoopValue" || decls[1].Name != "a" || decls[2].Name != "b" {
+		t.Fatalf("array for-of declarations missing: %+v", decls)
+	}
+	assignments := loop.ForOfInit.Assignments
+	if len(assignments) != 2 {
+		t.Fatalf("array for-of assignments missing: %+v", loop.ForOfInit)
+	}
+	for i, want := range []struct{ name, index string }{{"a", "0"}, {"b", "1"}} {
+		assignment := assignments[i]
+		if assignment.Kind != hir.JSAssign || assignment.Left == nil || assignment.Left.Text != want.name {
+			t.Fatalf("assignment %d: want %s, got %+v", i, want.name, assignment)
+		}
+		right := assignment.Right
+		if right.Kind != hir.ExprMember || right.Object == nil || right.Object.Kind != hir.ExprIdentifier || right.Object.Text != "__ts2goLoopValue" {
+			t.Fatalf("assignment %d does not read the loop temporary: %+v", i, right)
+		}
+		if right.Computed == nil || right.Computed.Kind != hir.ExprNumber || right.Computed.Text != want.index {
+			t.Fatalf("assignment %d: want index %s, got %+v", i, want.index, right.Computed)
+		}
+	}
+}
+
 func TestHIRLowersDestructuredParameters(t *testing.T) {
 	p := build(t, `
 declare function use(fn: (value: { expanded: boolean; width?: number }) => string): void;

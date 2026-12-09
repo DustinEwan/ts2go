@@ -544,8 +544,8 @@ func (w *walker) statement(n *frontendast.Node) {
 			for _, d := range n.Left.Declarations {
 				name := declarationName(d)
 				if name != nil && name.Kind == "ArrayPattern" {
-					w.fail("TSG1002", name, "destructuring for-of bindings are unsupported")
-					return
+					w.arrayBindingElements(name, "for-of")
+					continue
 				}
 				for _, element := range w.bindingElements(name, "for-of", "TSG1002") {
 					w.declare(declarationName(element), DeclVariable)
