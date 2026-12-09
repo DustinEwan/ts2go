@@ -68,6 +68,7 @@ const (
 	JSNullish       = "JS.NullishCoalesce"
 	JSInstanceOf    = "JS.InstanceOf"
 	JSIn            = "JS.In"
+	JSObjectRest    = "JS.ObjectRest"
 	JSOptionalGet   = "JS.OptionalGet"
 	JSOptionalCall  = "JS.OptionalCall"
 )

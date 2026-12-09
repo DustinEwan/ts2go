@@ -337,6 +337,36 @@ for (const { key: id, label } of items) { }
 	}
 }
 
+func TestHIRLowersObjectRestDestructuring(t *testing.T) {
+	p := build(t, `
+declare const source: { a: number; b: number; c: number };
+const { a, ...rest } = source;
+`)
+	decl := p.Files[0].Statements[1]
+	if decl.Kind != hir.StmtVariable || len(decl.Decls) != 2 || len(decl.Assignments) != 2 {
+		t.Fatalf("object rest pattern did not lower to one variable statement: %+v", decl)
+	}
+	if decl.Decls[0].Name != "a" || decl.Decls[1].Name != "rest" {
+		t.Fatalf("declarations want [a, rest], got %+v", decl.Decls)
+	}
+	// First assignment reads source.a.
+	first := decl.Assignments[0]
+	if first.Kind != hir.JSAssign || first.Right == nil || first.Right.Kind != hir.ExprMember || first.Right.Name != "a" {
+		t.Fatalf("first assignment should read source.a, got %+v", first)
+	}
+	// Second assignment builds the rest object, excluding the named key "a".
+	rest := decl.Assignments[1]
+	if rest.Kind != hir.JSAssign || rest.Right == nil || rest.Right.Kind != hir.JSObjectRest {
+		t.Fatalf("rest assignment should use JSObjectRest, got %+v", rest)
+	}
+	if rest.Right.Operand == nil || rest.Right.Operand.Kind != hir.ExprIdentifier || rest.Right.Operand.Text != "source" {
+		t.Fatalf("rest operand should read source, got %+v", rest.Right.Operand)
+	}
+	if len(rest.Right.Args) != 1 || rest.Right.Args[0].Kind != hir.ExprString || rest.Right.Args[0].Text != "a" {
+		t.Fatalf("rest should exclude exactly the named key 'a', got %+v", rest.Right.Args)
+	}
+}
+
 func TestHIRLowersArrayDestructuringForOf(t *testing.T) {
 	p := build(t, `
 for (const [a, b] of [[1, 2]]) { }

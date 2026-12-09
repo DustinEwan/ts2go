@@ -109,6 +109,30 @@ func SpreadObjectInto(target, source Value) Value {
 	return target
 }
 
+// ObjectRest returns a new object containing every enumerable own property of
+// source except the keys named by exclude, mirroring object rest destructuring
+// (const {a, ...rest} = source). Non-object sources yield an empty object.
+func ObjectRest(source Value, exclude ...Value) Value {
+	result := NewObject()
+	t := result.Object()
+	src := source.Object()
+	if src == nil || t == nil {
+		return result
+	}
+	src.syncSlots()
+	t.syncSlots()
+	skip := make(map[string]bool, len(exclude))
+	for _, e := range exclude {
+		skip[propertyKey(e)] = true
+	}
+	for _, p := range orderedProps(src.props) {
+		if !skip[p.key] {
+			setProp(&t.props, p.key, p.value)
+		}
+	}
+	return result
+}
+
 // NewArray creates an array with the given elements. Undefined elements are
 // stored as holes; in either case reading or serializing them yields undefined.
 func NewArray(elements ...Value) Value {

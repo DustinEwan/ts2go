@@ -553,15 +553,44 @@ func (b *Builder) block(n *ast.Node) *Block {
 // that same expression.
 func (b *Builder) bindingAssignments(pattern, source *ast.Node, init *Expr, span source.Span) []*Expr {
 	var assignments []*Expr
+	var namedKeys []*Expr
 	for _, element := range pattern.Elements {
 		if element == nil || element.Kind != "BindingElement" {
 			continue
 		}
 		name := declarationName(element)
+		if element.Rest {
+			// A rest binding captures every named key seen so far minus those
+			// already destructured; rest is the final element in valid JS.
+			rest := &Expr{
+				Kind:    JSObjectRest,
+				Operand: init,
+				Args:    namedKeys,
+				Type:    declaredType(element),
+				Span:    element.Span(),
+			}
+			rest.TypeID = b.typeID(rest.Type)
+			assignments = append(assignments, &Expr{
+				Kind:     JSAssign,
+				Operator: "=",
+				Left: &Expr{
+					Kind:   ExprIdentifier,
+					Text:   nodeName(name),
+					Symbol: symbolOf(name),
+					Type:   declaredType(element),
+					Span:   element.Span(),
+				},
+				Right: rest,
+				Type:  declaredType(element),
+				Span:  element.Span(),
+			})
+			continue
+		}
 		key := element.Imported
 		if key == "" {
 			key = nodeName(name)
 		}
+		namedKeys = append(namedKeys, &Expr{Kind: ExprString, Text: key, Type: "string", Span: element.Span()})
 		member := &Expr{
 			Kind:   ExprMember,
 			Name:   key,

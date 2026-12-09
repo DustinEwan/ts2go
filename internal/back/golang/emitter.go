@@ -2556,6 +2556,13 @@ func (e *emitter) binaryExpr(n *hir.Expr) string {
 		return "tsgo." + op + "(" + e.expr(n.Operand) + ")"
 	case hir.JSStrictEqual, hir.JSNotStrictEq, hir.JSLooseEqual, hir.JSNotLooseEq, hir.JSLess, hir.JSLessEqual, hir.JSGreater, hir.JSGreaterEqual:
 		return "tsgo.Bool(tsgo." + op + "(" + left + ", " + right + "))"
+	case hir.JSObjectRest:
+		args := make([]string, 0, len(n.Args)+1)
+		args = append(args, e.expr(n.Operand))
+		for _, a := range n.Args {
+			args = append(args, e.expr(a))
+		}
+		return "tsgo." + op + "(" + strings.Join(args, ", ") + ")"
 	}
 	return "tsgo." + op + "(" + left + ", " + right + ")"
 }

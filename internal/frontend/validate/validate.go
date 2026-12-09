@@ -277,7 +277,9 @@ func (w *walker) bindingElements(n *frontendast.Node, context string, code strin
 			continue
 		}
 		if element.Rest {
-			w.fail(code, element, "rest bindings are unsupported in %s", context)
+			// A rest binding captures the remaining properties into a plain
+			// identifier (already validated above); it must be the final element.
+			elements = append(elements, element)
 			continue
 		}
 		if element.Computed {

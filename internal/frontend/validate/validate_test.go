@@ -291,8 +291,6 @@ func nameOfSymbol(t *testing.T, r validate.Result, name string) string {
 
 func TestUnsupportedObjectBindingsFailClosed(t *testing.T) {
 	for _, tt := range []struct{ name, src, code string }{
-		{"rest declaration", "const value: any = {}; const { a, ...rest } = value;", "TSG1001"},
-		{"rest for-of", "const value: any = {}; for (const { a, ...rest } of [value]) {}", "TSG1002"},
 		{"default declaration", "const value: any = {}; const { a = 1 } = value;", "TSG1001"},
 		{"default for-of", "const value: any = {}; for (const { a = 1 } of [value]) {}", "TSG1002"},
 		{"computed declaration", "declare const key: string; const value: any = {}; const { [key]: a } = value;", "TSG1001"},
@@ -330,6 +328,20 @@ func TestUnsupportedFeaturesFailClosed(t *testing.T) {
 				t.Fatalf("want %s, got %s: %s", tt.code, codes(r), r.Diagnostics.Render(nil))
 			}
 		})
+	}
+}
+
+func TestObjectRestDestructuringSupported(t *testing.T) {
+	r := validate.Validate(snapshot(t, "const value: any = { a: 1, b: 2 }; const { a, ...rest } = value; const c = rest.b;"), "main.ts")
+	if strings.Contains(codes(r), "TSG1001") {
+		t.Fatalf("object rest destructuring should be supported: %s", r.Diagnostics.Render(nil))
+	}
+}
+
+func TestObjectRestDestructuringForOfSupported(t *testing.T) {
+	r := validate.Validate(snapshot(t, "const value: any = { a: 1, b: 2 }; for (const { a, ...rest } of [value]) { const c = rest.b; }"), "main.ts")
+	if strings.Contains(codes(r), "TSG1002") {
+		t.Fatalf("object rest destructuring for-of should be supported: %s", r.Diagnostics.Render(nil))
 	}
 }
 
@@ -695,13 +707,13 @@ export const outer = {
 	}
 }
 
-// Lowering the shorthand must not widen what an object literal accepts: a
-// spread property is still rejected.
-func TestObjectLiteralSpreadStillFailsClosed(t *testing.T) {
+// Object spread is supported, including spread of an object literal followed
+// by named properties; it must not regress to a fail-closed diagnostic.
+func TestObjectLiteralSpreadWithNamedPropertySupported(t *testing.T) {
 	src := `
 export const widget = { ...{}, label: "title" };`
 	r := validate.Validate(snapshot(t, src), "main.ts")
-	if !strings.Contains(codes(r), "TSG1001") {
-		t.Fatalf("want TSG1001, got %s: %s", codes(r), r.Diagnostics.Render(nil))
+	if strings.Contains(codes(r), "TSG1001") {
+		t.Fatalf("object spread with named property should be supported: %s", r.Diagnostics.Render(nil))
 	}
 }

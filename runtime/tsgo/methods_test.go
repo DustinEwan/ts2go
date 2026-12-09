@@ -136,3 +136,53 @@ func TestSpreadObjectIntoCopiesProperties(t *testing.T) {
 		t.Errorf("spread of undefined should add no properties, got %d", empty.Object().Len())
 	}
 }
+
+func TestObjectRestCollectsRemainingProperties(t *testing.T) {
+	source := tsgo.NewObject()
+	tsgo.Set(source, tsgo.String("a"), tsgo.Number(1))
+	tsgo.Set(source, tsgo.String("b"), tsgo.Number(2))
+	tsgo.Set(source, tsgo.String("c"), tsgo.Number(3))
+
+	// const {a, ...rest} = source captures b and c, excluding a.
+	rest := tsgo.ObjectRest(source, tsgo.String("a"))
+	if got := tsgo.Get(rest, tsgo.String("b")).ToNumber(); got != 2 {
+		t.Errorf("rest.b = %v, want 2", got)
+	}
+	if got := tsgo.Get(rest, tsgo.String("c")).ToNumber(); got != 3 {
+		t.Errorf("rest.c = %v, want 3", got)
+	}
+	if !tsgo.Get(rest, tsgo.String("a")).IsUndefined() {
+		t.Errorf("rest should not contain excluded key 'a'")
+	}
+	if rest.Object().Len() != 2 {
+		t.Errorf("rest should have 2 properties, got %d", rest.Object().Len())
+	}
+
+	// Excluding multiple keys removes each of them.
+	rest2 := tsgo.ObjectRest(source, tsgo.String("a"), tsgo.String("b"))
+	if rest2.Object().Len() != 1 {
+		t.Errorf("rest2 should have 1 property, got %d", rest2.Object().Len())
+	}
+	if got := tsgo.Get(rest2, tsgo.String("c")).ToNumber(); got != 3 {
+		t.Errorf("rest2.c = %v, want 3", got)
+	}
+
+	// A non-object source yields an empty object.
+	empty := tsgo.ObjectRest(tsgo.Undefined, tsgo.String("a"))
+	if empty.Object().Len() != 0 {
+		t.Errorf("rest of undefined should be empty, got %d properties", empty.Object().Len())
+	}
+
+	// Rest preserves source insertion order.
+	ordered := tsgo.NewObject()
+	tsgo.Set(ordered, tsgo.String("z"), tsgo.Number(26))
+	tsgo.Set(ordered, tsgo.String("y"), tsgo.Number(25))
+	tsgo.Set(ordered, tsgo.String("x"), tsgo.Number(24))
+	restOrdered := tsgo.ObjectRest(ordered, tsgo.String("z"))
+	if got := tsgo.Get(restOrdered, tsgo.String("y")).ToNumber(); got != 25 {
+		t.Errorf("restOrdered.y = %v, want 25", got)
+	}
+	if got := tsgo.Get(restOrdered, tsgo.String("x")).ToNumber(); got != 24 {
+		t.Errorf("restOrdered.x = %v, want 24", got)
+	}
+}
