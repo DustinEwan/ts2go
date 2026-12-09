@@ -352,6 +352,12 @@ func (a *asyncGen) withThrow(name string, needsFinal bool, fn func()) {
 }
 
 func (a *asyncGen) withFinally(fnName string, outer *asyncFinally, fn func()) {
+	if fnName == "" {
+		// No finally block: keep a.final untouched so resolveValue/rejectValue do
+		// not wrap their continuation in an (empty) finally closure.
+		fn()
+		return
+	}
 	old := a.final
 	a.final = &asyncFinally{fn: fnName, outer: outer}
 	fn()
