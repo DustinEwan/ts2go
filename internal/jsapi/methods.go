@@ -18,6 +18,9 @@ const (
 	ReceiverPromise
 	ReceiverNumber
 	ReceiverRegExp
+	ReceiverMap
+	ReceiverSet
+	ReceiverWeakMap
 )
 
 var methodReceivers = map[string][]Receiver{
@@ -57,7 +60,7 @@ var methodReceivers = map[string][]Receiver{
 	"unshift":       {ReceiverArray},
 	"join":          {ReceiverArray},
 	"reverse":       {ReceiverArray},
-	"forEach":       {ReceiverArray},
+	"forEach":       {ReceiverArray, ReceiverMap, ReceiverSet},
 	"map":           {ReceiverArray},
 	"filter":        {ReceiverArray},
 	"some":          {ReceiverArray},
@@ -80,8 +83,8 @@ var methodReceivers = map[string][]Receiver{
 	// Object.prototype
 	"hasOwnProperty":       {ReceiverObject},
 	"propertyIsEnumerable": {ReceiverObject},
-	"toString":             {ReceiverObject, ReceiverArray, ReceiverFunction},
-	"valueOf":              {ReceiverObject, ReceiverArray},
+	"toString":             {ReceiverObject, ReceiverArray, ReceiverFunction, ReceiverMap, ReceiverSet},
+	"valueOf":              {ReceiverObject, ReceiverArray, ReceiverMap, ReceiverSet},
 	// Function.prototype
 	"call":  {ReceiverFunction},
 	"apply": {ReceiverFunction},
@@ -90,6 +93,16 @@ var methodReceivers = map[string][]Receiver{
 	"then":    {ReceiverPromise},
 	"catch":   {ReceiverPromise},
 	"finally": {ReceiverPromise},
+	// Map.prototype / Set.prototype / WeakMap.prototype
+	"get":     {ReceiverMap, ReceiverWeakMap},
+	"set":     {ReceiverMap, ReceiverWeakMap},
+	"has":     {ReceiverMap, ReceiverSet, ReceiverWeakMap},
+	"delete":  {ReceiverMap, ReceiverSet, ReceiverWeakMap},
+	"add":     {ReceiverSet},
+	"clear":   {ReceiverMap, ReceiverSet},
+	"keys":    {ReceiverMap, ReceiverSet},
+	"values":  {ReceiverMap, ReceiverSet},
+	"entries": {ReceiverMap, ReceiverSet},
 	// Host-served style surfaces (Pi theme proxy). The members are provided
 	// by the host bridge; the runtime proxy fails closed with a named error
 	// when the style surface is not served in the current context.
@@ -135,6 +148,12 @@ func Classify(typeText string) Receiver {
 	switch {
 	case strings.Contains(t, "regexp"):
 		return ReceiverRegExp
+	case t == "weakmap" || strings.HasPrefix(t, "weakmap<"):
+		return ReceiverWeakMap
+	case t == "map" || strings.HasPrefix(t, "map<"):
+		return ReceiverMap
+	case t == "set" || strings.HasPrefix(t, "set<"):
+		return ReceiverSet
 	case strings.Contains(t, "number"):
 		return ReceiverNumber
 	case strings.Contains(t, "promise") || strings.Contains(t, "thenable"):
