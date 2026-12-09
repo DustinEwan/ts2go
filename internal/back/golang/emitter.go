@@ -2479,6 +2479,10 @@ func (e *emitter) objectLiteral(n *hir.Expr) string {
 	var b strings.Builder
 	b.WriteString("func() tsgo.Value { o := tsgo.NewObject()")
 	for _, p := range n.Props {
+		if p.Spread != nil {
+			b.WriteString("; tsgo.SpreadObjectInto(o, " + e.expr(p.Spread) + ")")
+			continue
+		}
 		key := "tsgo.Key(" + strconv.Quote(p.Name) + ")"
 		b.WriteString("; tsgo.Set(o, " + key + ", " + e.expr(p.Value) + ")")
 	}

@@ -84,6 +84,31 @@ func NewObject() Value {
 	return ObjectValue(&Object{})
 }
 
+// SpreadObjectInto copies the enumerable own properties of source into target,
+// mirroring the object spread semantics of {...source}. Non-object sources
+// (undefined, null, primitives) contribute nothing. Returns target.
+func SpreadObjectInto(target, source Value) Value {
+	t := target.Object()
+	if t == nil {
+		return target
+	}
+	t.syncSlots()
+	switch source.kind {
+	case KindObject:
+		src := source.object
+		src.syncSlots()
+		for _, p := range orderedProps(src.props) {
+			setProp(&t.props, p.key, p.value)
+		}
+	case KindArray:
+		src := source.array
+		for i := 0; i < src.length; i++ {
+			setProp(&t.props, strconv.Itoa(i), src.Get(i))
+		}
+	}
+	return target
+}
+
 // NewArray creates an array with the given elements. Undefined elements are
 // stored as holes; in either case reading or serializing them yields undefined.
 func NewArray(elements ...Value) Value {

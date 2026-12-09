@@ -389,6 +389,13 @@ func TestComputedKeyCompoundAssignmentSupported(t *testing.T) {
 	}
 }
 
+func TestObjectSpreadSupported(t *testing.T) {
+	r := validate.Validate(snapshot(t, "const b = { a: 1 };\nconst o = { ...b, c: 2 };\nconst d = { b: 3 };\nconst m = { ...b, ...d };\nconst arr = { ...[1, 2] };\nconst nested = { x: { ...{}, y: 1 } };\n"), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("object spread should be supported: %s", r.Diagnostics.Render(nil))
+	}
+}
+
 func TestModuleFormsFailClosedWithPreciseDiagnostics(t *testing.T) {
 	tests := []struct {
 		name string

@@ -492,6 +492,32 @@ const merged: number[] = [0, ...values, 4];
 	}
 }
 
+func TestHIRLowersObjectSpread(t *testing.T) {
+	p := build(t, `
+const base = { a: 1 };
+const merged = { ...base, c: 2 };
+`)
+	if len(p.Files) != 1 || len(p.Files[0].Statements) < 2 {
+		t.Fatalf("unexpected HIR shape: %+v", p.Files)
+	}
+	obj := p.Files[0].Statements[1].Decls[0].Init
+	if obj == nil || obj.Kind != hir.ExprObject {
+		t.Fatalf("object spread was not lowered to an object: %+v", p.Files[0].Statements[1])
+	}
+	if len(obj.Props) != 2 {
+		t.Fatalf("object spread should have 2 entries (spread + named): %+v", obj.Props)
+	}
+	if obj.Props[0].Spread == nil {
+		t.Fatalf("first entry should be a spread: %+v", obj.Props[0])
+	}
+	if obj.Props[0].Spread.Kind != hir.ExprIdentifier || obj.Props[0].Spread.Text != "base" {
+		t.Fatalf("spread source is wrong: %+v", obj.Props[0].Spread)
+	}
+	if obj.Props[1].Spread != nil || obj.Props[1].Name != "c" {
+		t.Fatalf("second entry should be the named property c: %+v", obj.Props[1])
+	}
+}
+
 func TestHIRLowersRegexNullishAndOptionalSyntax(t *testing.T) {
 	p := build(t, `
 declare function print(value: string): void;

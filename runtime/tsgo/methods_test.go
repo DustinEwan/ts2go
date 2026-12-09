@@ -91,3 +91,48 @@ func TestInOperatorChecksObjectMembership(t *testing.T) {
 		t.Error(`"a" in 5 should be false`)
 	}
 }
+
+func TestSpreadObjectIntoCopiesProperties(t *testing.T) {
+	base := tsgo.NewObject()
+	tsgo.Set(base, tsgo.String("a"), tsgo.Number(1))
+	tsgo.Set(base, tsgo.String("b"), tsgo.Number(2))
+
+	// Object spread copies enumerable own properties.
+	merged := tsgo.NewObject()
+	tsgo.SpreadObjectInto(merged, base)
+	tsgo.Set(merged, tsgo.String("c"), tsgo.Number(3))
+	if got := tsgo.Get(merged, tsgo.String("a")).ToNumber(); got != 1 {
+		t.Errorf("merged.a = %v, want 1", got)
+	}
+	if got := tsgo.Get(merged, tsgo.String("c")).ToNumber(); got != 3 {
+		t.Errorf("merged.c = %v, want 3", got)
+	}
+
+	// Later spreads and assignments override earlier ones.
+	target := tsgo.NewObject()
+	tsgo.SpreadObjectInto(target, base)
+	tsgo.SpreadObjectInto(target, merged)
+	if got := tsgo.Get(target, tsgo.String("a")).ToNumber(); got != 1 {
+		t.Errorf("target.a = %v, want 1", got)
+	}
+	if got := tsgo.Get(target, tsgo.String("c")).ToNumber(); got != 3 {
+		t.Errorf("target.c = %v, want 3", got)
+	}
+
+	// Spread of an array copies its index properties.
+	fromArr := tsgo.NewObject()
+	tsgo.SpreadObjectInto(fromArr, tsgo.NewArray(tsgo.Number(10), tsgo.Number(20)))
+	if got := tsgo.Get(fromArr, tsgo.String("0")).ToNumber(); got != 10 {
+		t.Errorf("fromArr[0] = %v, want 10", got)
+	}
+	if got := tsgo.Get(fromArr, tsgo.String("1")).ToNumber(); got != 20 {
+		t.Errorf("fromArr[1] = %v, want 20", got)
+	}
+
+	// Spreading a non-object contributes nothing.
+	empty := tsgo.NewObject()
+	tsgo.SpreadObjectInto(empty, tsgo.Undefined)
+	if empty.Object().Len() != 0 {
+		t.Errorf("spread of undefined should add no properties, got %d", empty.Object().Len())
+	}
+}

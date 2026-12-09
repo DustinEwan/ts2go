@@ -759,6 +759,8 @@ func (w *walker) expression(n *frontendast.Node) {
 				w.expression(p.Initializer)
 			case "ShorthandPropertyAssignment":
 				w.expression(p.NameNode)
+			case "Spread":
+				w.spreadExpression(p)
 			default:
 				w.fail("TSG1001", p, "object property kind %q is unsupported", p.Kind)
 			}

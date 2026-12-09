@@ -149,7 +149,10 @@ type Property struct {
 	Symbol   string
 	Value    *Expr
 	Computed bool
-	Span     source.Span
+	// Spread, when non-nil, marks this entry as an object spread of the
+	// given expression rather than a named property assignment.
+	Spread *Expr
+	Span   source.Span
 }
 
 type Param struct {

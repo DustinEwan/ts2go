@@ -246,6 +246,13 @@ func (b *Builder) expr(n *ast.Node) *Expr {
 	case "ObjectLiteral":
 		e = &Expr{Kind: ExprObject}
 		for _, prop := range n.Properties {
+			if prop.Kind == "Spread" {
+				e.Props = append(e.Props, Property{
+					Spread: b.expr(prop.Expression),
+					Span:   prop.Span(),
+				})
+				continue
+			}
 			name := nodeName(declarationName(prop))
 			if name == "" {
 				name = prop.Name
