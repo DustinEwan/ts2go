@@ -132,10 +132,22 @@ type emitter struct {
 	tmp        int
 	labels     map[string]int
 	labelNames map[int]string
-	breakLabel string
-	contLabel  string
-	control    *syncControl
-	spans      map[string]source.Span
+	// activeLabels is the stack of loop labels whose `label:` line is currently
+	// open (emitted but not yet closed). emitLabeledDispatch must only reference
+	// these; emitting cases for labels from closed scopes or other functions
+	// produces `break label not defined` in the generated Go.
+	activeLabels []string
+	breakLabel   string
+	contLabel    string
+	control      *syncControl
+	// loopControl is non-nil while emitting the body of a loop/switch. It marks
+	// that break/continue must target the enclosing loop via its label rather
+	// than be converted into an escaping Completion by an outer try/catch's
+	// control. An outer try's control only exists to catch break/continue that
+	// ESCAPE the try; a break/continue inside a loop can never escape the loop,
+	// so the loop label wins. See emitBreak/emitContinue.
+	loopControl  *syncControl
+	spans        map[string]source.Span
 
 	numericFuncs   map[string]bool
 	numericSymbols map[string]bool
@@ -663,6 +675,20 @@ func (e *emitter) registerLabel(name string) int {
 	e.labelNames[id] = name
 	return id
 }
+
+// pushActiveLabel records that the label's `label:` line has been emitted and
+// is open; it returns the previous stack snapshot so the caller can restore it
+// after the labeled block finishes. Restoring a snapshot (rather than popping a
+// single entry) keeps the stack correct even if the body emitted nested labels.
+func (e *emitter) pushActiveLabel(name string) []string {
+	saved := e.activeLabels
+	if name != "" {
+		e.activeLabels = append(append([]string{}, saved...), name)
+	}
+	return saved
+}
+
+func (e *emitter) popActiveLabels(saved []string) { e.activeLabels = saved }
 
 func (e *emitter) valueName(symbol, fallback string) string {
 	if symbol != "" {
@@ -1205,14 +1231,18 @@ func (e *emitter) statement(s *hir.Stmt) {
 			e.registerLabel(label)
 			e.line("%s:", label)
 		}
+		activeSaved := e.pushActiveLabel(label)
 		e.line("for tsgo.Truthy(%s) {", e.expr(s.Condition))
 		e.indent++
-		oldBreak, oldCont := e.breakLabel, e.contLabel
+		oldBreak, oldCont, oldLoop := e.breakLabel, e.contLabel, e.loopControl
 		e.breakLabel, e.contLabel = label, label
+		e.loopControl = e.control
 		e.emitBlock(s.Body)
 		e.breakLabel, e.contLabel = oldBreak, oldCont
+		e.loopControl = oldLoop
 		e.indent--
 		e.line("}")
+		e.popActiveLabels(activeSaved)
 		restoreHoists()
 	case hir.StmtDoWhile:
 		restoreHoists := e.hoistLoopFunctions(s)
@@ -1222,15 +1252,19 @@ func (e *emitter) statement(s *hir.Stmt) {
 			e.registerLabel(label)
 			e.line("%s:", label)
 		}
+		activeSaved := e.pushActiveLabel(label)
 		e.line("for {")
 		e.indent++
-		oldBreak, oldCont := e.breakLabel, e.contLabel
+		oldBreak, oldCont, oldLoop := e.breakLabel, e.contLabel, e.loopControl
 		e.breakLabel, e.contLabel = label, label
+		e.loopControl = e.control
 		e.emitBlock(s.Body)
 		e.line("if !tsgo.Truthy(%s) { break }", e.expr(s.Condition))
 		e.breakLabel, e.contLabel = oldBreak, oldCont
+		e.loopControl = oldLoop
 		e.indent--
 		e.line("}")
+		e.popActiveLabels(activeSaved)
 		restoreHoists()
 	case hir.StmtFor:
 		restoreHoists := e.hoistLoopFunctions(s)
@@ -1277,16 +1311,20 @@ func (e *emitter) statement(s *hir.Stmt) {
 			e.registerLabel(label)
 			e.line("%s:", label)
 		}
+		activeSaved := e.pushActiveLabel(label)
 		e.line("for ; %s; %s {", cond, post)
 		e.indent++
-		oldBreak, oldCont := e.breakLabel, e.contLabel
+		oldBreak, oldCont, oldLoop := e.breakLabel, e.contLabel, e.loopControl
 		if label != "" {
 			e.breakLabel, e.contLabel = label, label
 		}
+		e.loopControl = e.control
 		e.emitBlock(s.Body)
 		e.breakLabel, e.contLabel = oldBreak, oldCont
+		e.loopControl = oldLoop
 		e.indent--
 		e.line("}")
+		e.popActiveLabels(activeSaved)
 		restoreHoists()
 	case hir.StmtSwitch:
 		label := ""
@@ -1295,12 +1333,14 @@ func (e *emitter) statement(s *hir.Stmt) {
 			e.registerLabel(label)
 			e.line("%s:", label)
 		}
+		activeSaved := e.pushActiveLabel(label)
 		e.line("switch {")
 		e.indent++
-		oldBreak := e.breakLabel
+		oldBreak, oldLoop := e.breakLabel, e.loopControl
 		if label != "" {
 			e.breakLabel = label
 		}
+		e.loopControl = e.control
 		for i, c := range s.Clauses {
 			if c.Default {
 				e.line("default:")
@@ -1319,8 +1359,10 @@ func (e *emitter) statement(s *hir.Stmt) {
 		}
 		e.indent--
 		e.line("}")
+		e.popActiveLabels(activeSaved)
 		e.breakLabel = oldBreak
-	case hir.StmtTry:
+		e.loopControl = oldLoop
+		case hir.StmtTry:
 		e.emitTry(s)
 	case hir.StmtForOf:
 		e.emitForOf(s)
@@ -1382,6 +1424,14 @@ func (e *emitter) emitThrow(value string) {
 }
 
 func (e *emitter) emitBreak() {
+	if e.loopControl != nil {
+		if e.breakLabel != "" {
+			e.line("break %s", e.breakLabel)
+		} else {
+			e.line("break")
+		}
+		return
+	}
 	if e.control != nil {
 		if e.control.hasBreak {
 			e.line("return tsgo.Completion{Kind: tsgo.CompletionBreak, Label: %d}", e.control.breakID)
@@ -1398,6 +1448,14 @@ func (e *emitter) emitBreak() {
 }
 
 func (e *emitter) emitContinue() {
+	if e.loopControl != nil {
+		if e.contLabel != "" {
+			e.line("continue %s", e.contLabel)
+		} else {
+			e.line("continue")
+		}
+		return
+	}
 	if e.control != nil {
 		if e.control.hasContinue {
 			e.line("return tsgo.Completion{Kind: tsgo.CompletionContinue, Label: %d}", e.control.continueID)
@@ -1414,12 +1472,12 @@ func (e *emitter) emitContinue() {
 }
 
 func (e *emitter) withFunctionScope(fn func()) {
-	control, breakLabel, contLabel := e.control, e.breakLabel, e.contLabel
+	control, breakLabel, contLabel, loopControl := e.control, e.breakLabel, e.contLabel, e.loopControl
 	predeclared := e.predeclared
-	e.control, e.breakLabel, e.contLabel = nil, "", ""
+	e.control, e.breakLabel, e.contLabel, e.loopControl = nil, "", "", nil
 	e.predeclared = make(map[string]bool)
 	fn()
-	e.control, e.breakLabel, e.contLabel = control, breakLabel, contLabel
+	e.control, e.breakLabel, e.contLabel, e.loopControl = control, breakLabel, contLabel, loopControl
 	e.predeclared = predeclared
 }
 
@@ -1451,7 +1509,11 @@ func (e *emitter) emitTry(s *hir.Stmt) {
 			if s.Catch.Binding == "" {
 				e.line("_ = %s", reason)
 			} else {
-				e.line("%s := %s", e.valueName(s.Catch.Symbol, s.Catch.Binding), reason)
+				name := e.valueName(s.Catch.Symbol, s.Catch.Binding)
+				e.line("%s := %s", name, reason)
+				// Go rejects unused locals; the catch binding may be unused in
+				// TypeScript (catch (e) { ...never reads e... }).
+				e.line("_ = %s", name)
 			}
 			e.emitBlock(s.Catch.Body)
 			e.line("return tsgo.Completion{}")
@@ -1498,19 +1560,23 @@ func (e *emitter) emitForOf(s *hir.Stmt) {
 	if label != "" {
 		e.line("%s:", label)
 	}
+	activeSaved := e.pushActiveLabel(label)
 	e.line("for {")
 	e.indent++
-	oldBreak, oldCont := e.breakLabel, e.contLabel
+	oldBreak, oldCont, oldLoop := e.breakLabel, e.contLabel, e.loopControl
 	if label != "" {
 		e.breakLabel, e.contLabel = label, label
 	}
+	e.loopControl = e.control
 	e.line("%s := tsgo.IteratorNext(%s)", result, iterator)
 	e.line("if tsgo.IteratorDone(%s) { break }", result)
 	e.emitForOfBinding(s.ForOfInit, "tsgo.IteratorValue("+result+")")
 	e.emitBlock(s.Body)
 	e.breakLabel, e.contLabel = oldBreak, oldCont
+	e.loopControl = oldLoop
 	e.indent--
 	e.line("}")
+	e.popActiveLabels(activeSaved)
 }
 
 func (e *emitter) emitForOfBinding(init *hir.Stmt, value string) {
@@ -1564,7 +1630,7 @@ func (e *emitter) emitCompletionDispatch(name string) {
 }
 
 func (e *emitter) emitBreakForDispatch(name string) {
-	if e.control != nil {
+	if e.loopControl == nil && e.control != nil {
 		e.line("return tsgo.Completion{Kind: tsgo.CompletionBreak, Label: %s.Label}", name)
 		return
 	}
@@ -1572,7 +1638,7 @@ func (e *emitter) emitBreakForDispatch(name string) {
 }
 
 func (e *emitter) emitContinueForDispatch(name string) {
-	if e.control != nil {
+	if e.loopControl == nil && e.control != nil {
 		e.line("return tsgo.Completion{Kind: tsgo.CompletionContinue, Label: %s.Label}", name)
 		return
 	}
@@ -1582,17 +1648,21 @@ func (e *emitter) emitContinueForDispatch(name string) {
 func (e *emitter) emitLabeledDispatch(name string, isBreak bool) {
 	e.line("switch %s.Label {", name)
 	e.indent++
-	ids := make([]int, 0, len(e.labelNames))
-	for id := range e.labelNames {
-		ids = append(ids, id)
-	}
-	sort.Ints(ids)
 	verb := "break"
 	if !isBreak {
 		verb = "continue"
 	}
-	for _, id := range ids {
-		e.line("case %d: %s %s", id, verb, e.labelNames[id])
+	// Only labels whose `label:` line is still open can be targeted from here.
+	// Emitting cases for labels from closed scopes or sibling functions would
+	// reference undefined labels in the generated Go.
+	emitted := make(map[int]bool, len(e.activeLabels))
+	for _, labelName := range e.activeLabels {
+		id := e.labels[labelName]
+		if emitted[id] {
+			continue
+		}
+		emitted[id] = true
+		e.line("case %d: %s %s", id, verb, labelName)
 	}
 	e.indent--
 	e.line("}")
@@ -1832,6 +1902,8 @@ func (e *emitter) identifier(n *hir.Expr) string {
 		return "tsgo.Infinity"
 	case "Boolean":
 		return "tsgo.Boolean"
+	case "Error":
+		return "tsgo.ErrorCtor"
 	case "process":
 		return "tsgo.Process"
 	}

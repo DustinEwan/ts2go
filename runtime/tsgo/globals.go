@@ -211,7 +211,7 @@ var JSON = func() Value {
 
 // JSONStringifyFunc and JSONParseValueFunc adapt the JSON functions to the
 // func(...Value) Value shape used by Native and emitted code.
-func JSONStringifyFunc(args ...Value) Value { return JSONStringify(Arg(args, 0)) }
+func JSONStringifyFunc(args ...Value) Value { return JSONStringify(args...) }
 
 // JSONParseValueFunc adapts JSONParseValue for Native and emitted member
 // access, where all arguments arrive in a single slice.

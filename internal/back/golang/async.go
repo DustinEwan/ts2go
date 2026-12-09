@@ -497,6 +497,25 @@ func (a *asyncGen) tryStmt(s *hir.Stmt, k func()) {
 	if catchFn != "" {
 		bodyThrow = catchFn
 	}
+	// A synchronous try body must run inside TrapValue so a throw reaches the
+	// catch continuation; otherwise the async CPS lowering emits the body's
+	// return/reject directly and the catch continuation is never referenced.
+	if s.Catch != nil && !blockHasAwait(s.Try) && !blockHasAwait(s.Finally) {
+		a.withThrow(bodyThrow, false, func() {
+			a.e.line("if !tsgo.Truthy(tsgo.TrapValue(func() tsgo.Value {")
+			a.e.indent++
+			a.withFinally(finallyFn, outerFinal, func() {
+				a.blockOf(s.Try, func() {
+					a.e.line("return tsgo.Bool(true)")
+				})
+			})
+			a.e.indent--
+			a.e.line("}, func(reason tsgo.Value) tsgo.Value { return %s(reason) })) {", bodyThrow)
+			a.runFinally(k)
+			a.e.line("}")
+		})
+		return
+	}
 	a.withThrow(bodyThrow, false, func() {
 		a.withFinally(finallyFn, outerFinal, func() {
 			a.blockOf(s.Try, func() { a.runFinally(k) })
