@@ -110,9 +110,16 @@ var namespaceMembers = map[string]map[string]bool{
 	"Array":   {"isArray": true, "from": true},
 	"String":  {"fromCharCode": true, "raw": true},
 	"console": {"log": true, "error": true, "warn": true, "info": true},
-	"Promise": {"resolve": true, "reject": true, "all": true, "race": true},
-	// Number exposes static predicate/parse members; Boolean has none.
-	"Number":  {"isNaN": true, "isInteger": true, "isFinite": true, "parseInt": true, "parseFloat": true},
+	"Promise": {"resolve": true, "reject": true, "all": true, "race": true, "allSettled": true, "any": true},
+	// Number exposes static predicate/parse members and the standard numeric
+	// constants; Boolean has none.
+	"Number": {
+		"isNaN": true, "isInteger": true, "isFinite": true, "isSafeInteger": true,
+		"parseInt": true, "parseFloat": true,
+		"MAX_SAFE_INTEGER": true, "MIN_SAFE_INTEGER": true,
+		"POSITIVE_INFINITY": true, "NEGATIVE_INFINITY": true, "NaN": true,
+		"EPSILON": true, "MAX_VALUE": true, "MIN_VALUE": true,
+	},
 	"Boolean": {},
 }
 

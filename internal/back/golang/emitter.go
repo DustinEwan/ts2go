@@ -1928,6 +1928,25 @@ func (e *emitter) member(n *hir.Expr) string {
 			case "raw":
 				return "tsgo.Native(tsgo.StringRaw)"
 			}
+		case "Number":
+			switch name {
+			case "MAX_SAFE_INTEGER":
+				return "tsgo.Number(9007199254740991)"
+			case "MIN_SAFE_INTEGER":
+				return "tsgo.Number(-9007199254740991)"
+			case "POSITIVE_INFINITY":
+				return "tsgo.Infinity"
+			case "NEGATIVE_INFINITY":
+				return "tsgo.NegativeInfinity"
+			case "NaN":
+				return "tsgo.NaN"
+			case "EPSILON":
+				return "tsgo.NumberEpsilon"
+			case "MAX_VALUE":
+				return "tsgo.NumberMaxValue"
+			case "MIN_VALUE":
+				return "tsgo.NumberMinValue"
+			}
 		}
 	}
 	return fmt.Sprintf("tsgo.Get(%s, %s)", obj, key)

@@ -119,7 +119,7 @@ func TestNamespaceMembersFailClosed(t *testing.T) {
 		{"String.prototype", "const x = String.prototype;", "TSG3002"},
 		{"Promise.prototype", "const x = Promise.prototype;", "TSG3002"},
 		{"console.table", "console.table(1);", "TSG3002"},
-		{"Number.MAX_SAFE_INTEGER", "const x = Number.MAX_SAFE_INTEGER;", "TSG3002"},
+		{"Number.nonexistent", "const x = Number.nonexistent;", "TSG3002"},
 		{"constructor", "const x = JSON.constructor;", "TSG3002"},
 		{"__proto__", "const x = Math.__proto__;", "TSG3002"},
 		{"computed unsafe member", "const o: any = {}; const x = o['__proto__'];", "TSG3002"},
