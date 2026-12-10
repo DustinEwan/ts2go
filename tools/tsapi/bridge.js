@@ -668,6 +668,19 @@ async function main() {
     return requestPaths.has(key) ? requestPaths.get(key) : key;
   };
 
+  // Ambient Node.js globals. ts2go targets Node-compatible extensions, so a
+  // minimal NodeJS namespace (signals, timeout types) is always available for
+  // type-checking without pulling in @types/node. Virtual file keeps it
+  // hermetic and off the request file list.
+  const NODEJS_AMBIENT_PATH = '/__ts2go_ambient_nodejs.d.ts';
+  const NODEJS_AMBIENT = `// ts2go ambient NodeJS namespace (type-check only).\ndeclare namespace NodeJS {\n  type Signals =\n    | 'SIGABRT' | 'SIGALRM' | 'SIGBUS' | 'SIGCHLD' | 'SIGCONT'\n    | 'SIGFPE' | 'SIGHUP' | 'SIGILL' | 'SIGINT' | 'SIGIO'\n    | 'SIGIOT' | 'SIGPIPE' | 'SIGPOLL' | 'SIGPROF' | 'SIGPWR'\n    | 'SIGQUIT' | 'SIGRTMAX' | 'SIGRTMIN' | 'SIGSEGV' | 'SIGSTKFLT'\n    | 'SIGSTOP' | 'SIGSYS' | 'SIGTERM' | 'SIGTIME' | 'SIGTRAP'\n    | 'SIGTSTP' | 'SIGTTIN' | 'SIGTTOU' | 'SIGURG' | 'SIGUSR1'\n    | 'SIGUSR2' | 'SIGVTALRM' | 'SIGWINCH' | 'SIGXCPU' | 'SIGXFSZ';\n  type Timeout = any;\n  type Immediate = any;\n  type Interval = any;\n  type UncaughtExceptionDomainEmitter = any;\n  type Process = any;\n  type HRTime = [number, number];\n  type ExitCode = number | string | null;\n  type Buffer = any;\n  type TypedArray = any;\n  type CallableFunction = any;\n  type NewableFunction = any;\n  type ErrnoException = any;\n}\n`;
+  {
+    const ambientKey = absolutePath(NODEJS_AMBIENT_PATH);
+    if (!files.has(ambientKey)) {
+      files.set(ambientKey, NODEJS_AMBIENT);
+    }
+  }
+
   const compilerOptions = Object.assign({
     target: ts.ScriptTarget.ES2020,
     module: ts.ModuleKind.ESNext,
@@ -802,8 +815,12 @@ async function main() {
     .map((d) => diagnosticValue(d, d.file, displayPath));
 
   const ctx = { symbolIDs: new Map(), symbols: {}, displayPath };
+  const ambientSerializeKey = normalizePath(absolutePath(NODEJS_AMBIENT_PATH));
   const serializedFiles = [];
   for (const fileName of rootNames.slice().sort()) {
+    // The ambient NodeJS namespace file is a type-check-only declaration; it
+    // must not be serialized as compilable source.
+    if (normalizePath(fileName) === ambientSerializeKey) continue;
     const sf = program.getSourceFile(fileName) || program.getSourceFiles().find((candidate) => {
       return normalizePath(candidate.fileName) === fileName;
     });
