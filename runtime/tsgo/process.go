@@ -74,4 +74,23 @@ var Process = namespaceValue(map[string]Value{
 	"pid":      Number(float64(os.Getpid())),
 	"version":  String("v22.0.0-ts2go"),
 	"execPath": processExecPath(),
+	// nextTick queues a microtask, the runtime's nearest stand-in for Node's
+	// next-tick queue: it runs at the next microtask checkpoint, ahead of any
+	// microtask queued after it. setImmediate defers to a zero-delay timer
+	// turn, as Node's check phase runs on the next event-loop iteration.
+	"nextTick": Native(func(args ...Value) Value {
+		if len(args) == 0 || args[0].Kind() != KindFunction {
+			return Undefined
+		}
+		fn := args[0]
+		rest := args[1:]
+		QueueMicrotask(func() Value { return Call(fn, rest...) })
+		return Undefined
+	}),
+	"setImmediate": Native(func(args ...Value) Value {
+		if len(args) == 0 || args[0].Kind() != KindFunction {
+			return Undefined
+		}
+		return SetTimeout(args[0], Number(0), args[1:]...)
+	}),
 })

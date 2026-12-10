@@ -382,7 +382,10 @@ func init() {
 			"new", "cancel", "cancelled", "await", "assert")...)
 	entries = append(entries,
 		namespace("process",
-			"env", "platform", "cwd", "exit", "argv", "pid", "version", "execPath")...)
+			"env", "platform", "cwd", "exit", "argv", "pid", "version", "execPath",
+			// nextTick/setImmediate schedule via the runtime's microtask queue and
+			// zero-delay timers; the members lower dynamically against tsgo.Process.
+			"nextTick", "setImmediate")...)
 	entries = append(entries,
 		namespace("Math",
 			// Constants defined by Math.
@@ -398,7 +401,7 @@ func init() {
 	entries = append(entries,
 		namespace("Promise", "resolve", "reject", "all", "race", "allSettled", "any")...)
 	entries = append(entries,
-		namespace("Object", "fromEntries", "entries", "keys", "values")...)
+		namespace("Object", "fromEntries", "entries", "keys", "values", "hasOwn")...)
 	entries = append(entries,
 		namespace("Number",
 			"isNaN", "isInteger", "isFinite", "isSafeInteger",
@@ -452,6 +455,8 @@ func init() {
 			e.Lower = "tsgo.ObjectKeys"
 		case e.Global == "Object" && e.Member == "values":
 			e.Lower = "tsgo.ObjectValues"
+		case e.Global == "Object" && e.Member == "hasOwn":
+			e.Lower = "tsgo.ObjectHasOwn"
 		case e.Global == "String" && e.Member == "fromCharCode":
 			e.Lower = "tsgo.StringFromCharCode"
 		case e.Global == "String" && e.Member == "raw":
