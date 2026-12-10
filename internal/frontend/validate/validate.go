@@ -78,9 +78,36 @@ var helperNamespaces = map[string]bool{
 	"TS2GO_TIMERS": true, "TS2GO_CONFORMANCE": true, "TS2GO_CANCELLATION": true,
 }
 
+// namespaceMemberAccess reports whether n is a member read whose receiver is an
+// ambient namespace global (Date, Math, JSON, ...) or a namespace member itself
+// (Date.now). Those receivers are intrinsic/runtime values with no conformant
+// Function.prototype surface, so Function.prototype methods (call/apply/bind)
+// read on them must stay fail-closed.
+func namespaceMemberAccess(n *frontendast.Node) bool {
+	for n != nil && (n.Kind == "Parenthesized" || n.Kind == "TypeWrapper") {
+		n = n.Expression
+	}
+	if n == nil {
+		return false
+	}
+	if n.Kind == "Member" {
+		return namespaceOf(n.Object) != "" || namespaceMemberAccess(n.Object)
+	}
+	return false
+}
+
+// unsafeMembers is the fail-closed blocklist of property reads with no conformant
+// lowering on any receiver. Function.prototype methods (call/apply/bind) are NOT
+// listed here: they are catalogued in the JS API registry and implemented in the
+// runtime, so they are gated per-receiver instead (see memberName).
 var unsafeMembers = map[string]bool{
 	"prototype": true, "constructor": true, "__proto__": true,
-	"apply": true, "call": true, "bind": true,
+}
+
+// functionPrototypeMembers are Function.prototype methods. They are legal on real
+// function values but must be rejected on ambient-namespace receivers.
+var functionPrototypeMembers = map[string]bool{
+	"call": true, "apply": true, "bind": true,
 }
 
 // closedHelpers are runtime entry points with no conformant JavaScript object
@@ -946,6 +973,10 @@ func (w *walker) memberName(n *frontendast.Node) {
 	}
 	name := n.Name
 	if unsafeMembers[name] {
+		w.fail("TSG3002", n, "member %q is unsupported", name)
+		return
+	}
+	if functionPrototypeMembers[name] && namespaceMemberAccess(n.Object) {
 		w.fail("TSG3002", n, "member %q is unsupported", name)
 		return
 	}

@@ -215,6 +215,21 @@ func TestDateMembersFailClosed(t *testing.T) {
 	}
 }
 
+// TestFunctionPrototypeMethodsOnUserValuesAccepted locks in that call/apply/bind
+// are legal on user values (pi extensions use theme.fg.bind(theme) heavily) while
+// TestDateMembersFailClosed keeps them fail-closed on ambient-namespace receivers.
+func TestFunctionPrototypeMethodsOnUserValuesAccepted(t *testing.T) {
+	for _, src := range []string{
+		"function add(a: number, b: number): number { return a + b; }\nconst bound = add.bind(null);\nconst x: number = bound(1, 2);\n",
+		"function id(v: string): string { return v; }\nconst y: string = id.call(null, \"s\");\n",
+	} {
+		r := validate.Validate(snapshot(t, src), "main.ts")
+		if r.Diagnostics.HasErrors() {
+			t.Fatalf("unexpected diagnostics for %q: %s", src, r.Diagnostics.Render(nil))
+		}
+	}
+}
+
 func TestNumericUpdateExpressionsAccepted(t *testing.T) {
 	r := validate.Validate(snapshot(t, `
 declare function print(value: string): void;
