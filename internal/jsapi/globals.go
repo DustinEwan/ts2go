@@ -31,7 +31,7 @@ var (
 		"drain", "pending", "reset", "run",
 	}
 	tokenMembers   = []string{"new", "cancel", "cancelled", "await", "assert"}
-	processMembers = []string{"env", "platform", "cwd", "exit", "argv", "pid", "version"}
+	processMembers = []string{"env", "platform", "cwd", "exit", "argv", "pid", "version", "execPath"}
 )
 
 // globals is the fail-closed catalog of compiler-visible helpers. A global

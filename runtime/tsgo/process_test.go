@@ -29,4 +29,8 @@ func TestProcessGlobalMembers(t *testing.T) {
 	if Call(cwd).Kind() != KindString {
 		t.Fatalf("process.cwd() kind = %v, want string", Call(cwd).Kind())
 	}
+	execPath := Get(Process, Key("execPath"))
+	if execPath.Kind() != KindString {
+		t.Fatalf("process.execPath kind = %v, want string", execPath.Kind())
+	}
 }
