@@ -122,6 +122,14 @@ var methodReceivers = map[string][]Receiver{
 	// argument is the host-owned TUI object; requestRender is provided by the
 	// host bridge, not declared in extension source.
 	"requestRender": {ReceiverObject},
+	// Node event-target surface. addEventListener/removeEventListener are the
+	// standard EventTarget members (AbortSignal and friends are host-served).
+	"addEventListener":    {ReceiverObject},
+	"removeEventListener": {ReceiverObject},
+	// node:child_process surface. kill is the ChildProcess member and end is the
+	// writable-stream member; both objects are host-served and opaque to source.
+	"kill": {ReceiverObject},
+	"end":  {ReceiverObject},
 	// Date.prototype members served by the runtime Date object.
 	"getTime":            {ReceiverObject},
 	"toISOString":        {ReceiverObject},
