@@ -220,6 +220,22 @@ func NewArray(elements ...Value) Value {
 	return ArrayValue(a)
 }
 
+// NewArrayFromLength creates an array with the given length and no elements:
+// every index is a hole, matching JavaScript's `new Array(n)`. A single numeric
+// argument sets the length; any other argument list behaves like NewArray.
+func NewArrayFromLength(args ...Value) Value {
+	if len(args) == 1 && args[0].Kind() == KindNumber {
+		n := args[0].ToNumber()
+		if n < 0 || math.IsInf(n, 0) || math.IsNaN(n) || n != math.Trunc(n) {
+			return NewArray(args...)
+		}
+		a := newArray()
+		a.length = int(n)
+		return ArrayValue(a)
+	}
+	return NewArray(args...)
+}
+
 func newArray() *Array {
 	return &Array{}
 }

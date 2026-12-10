@@ -1127,7 +1127,7 @@ func (w *walker) spreadExpression(n *frontendast.Node) {
 // that `new X(...)` may target without a local/imported class declaration.
 func runtimeConstructable(name string) bool {
 	switch name {
-	case "Map", "Set", "WeakMap", "Promise", "URL", "RegExp":
+	case "Map", "Set", "WeakMap", "Promise", "URL", "RegExp", "Array":
 		return true
 	}
 	return false

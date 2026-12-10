@@ -336,6 +336,39 @@ func TestSparseArraysAndArrayMethods(t *testing.T) {
 	}
 }
 
+func TestNewArrayFromLength(t *testing.T) {
+	// A single numeric argument sets the length; every index is a hole.
+	a := tsgo.NewArrayFromLength(tsgo.Number(3))
+	if !tsgo.IsArray(a) || tsgo.Get(a, tsgo.String("length")).ToNumber() != 3 {
+		t.Fatalf("new Array(3) length = %v", tsgo.Get(a, tsgo.String("length")).ToNumber())
+	}
+	for i := 0; i < 3; i++ {
+		if v := tsgo.Get(a, tsgo.Number(float64(i))); !v.IsUndefined() {
+			t.Fatalf("new Array(3)[%d] = %v, want hole", i, v)
+		}
+	}
+	// Multiple or non-numeric arguments behave like an array literal.
+	b := tsgo.NewArrayFromLength(tsgo.Number(1), tsgo.Number(2))
+	if tsgo.Get(b, tsgo.String("length")).ToNumber() != 2 || tsgo.Get(b, tsgo.Number(0)).ToNumber() != 1 {
+		t.Fatalf("new Array(1,2) = %v", b)
+	}
+	c := tsgo.NewArrayFromLength(tsgo.String("x"))
+	if tsgo.Get(c, tsgo.String("length")).ToNumber() != 1 || tsgo.Get(c, tsgo.Number(0)).GoString() != "x" {
+		t.Fatalf("new Array('x') = %v", c)
+	}
+	// Invalid lengths fall back to literal semantics rather than panicking.
+	d := tsgo.NewArrayFromLength(tsgo.Number(-1))
+	if tsgo.Get(d, tsgo.String("length")).ToNumber() != 1 {
+		t.Fatalf("new Array(-1) = %v", d)
+	}
+	// fill on a length-built array works like JS.
+	e := tsgo.NewArrayFromLength(tsgo.Number(2))
+	filled := tsgo.CallMethod(e, "fill", tsgo.Number(7))
+	if tsgo.Get(filled, tsgo.Number(1)).ToNumber() != 7 {
+		t.Fatalf("fill = %v", filled)
+	}
+}
+
 func TestObjectPropertyOrderAndMutation(t *testing.T) {
 	o := tsgo.NewObject()
 	tsgo.Set(o, tsgo.String("b"), tsgo.Number(1))

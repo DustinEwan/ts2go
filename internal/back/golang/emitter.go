@@ -2573,6 +2573,11 @@ func (e *emitter) newExpr(n *hir.Expr) string {
 			return "tsgo.NewURL(" + strings.Join(args, ", ") + ")"
 		case "RegExp":
 			return "tsgo.NewRegExp(" + strings.Join(args, ", ") + ")"
+		case "Array":
+			// new Array(n) builds a length-n array of holes; any other argument
+			// list behaves like an array literal. A generic type argument (new
+			// Array<T>(n)) is erased and does not affect the runtime result.
+			return "tsgo.NewArrayFromLength(" + strings.Join(args, ", ") + ")"
 		}
 	}
 	if n.Callee != nil && n.Callee.Kind == hir.ExprIdentifier {
