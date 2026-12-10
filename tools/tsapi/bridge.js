@@ -514,6 +514,11 @@ function serialize(sourceFile, checker, node, ctx) {
       if (node.importClause && node.importClause.namedBindings) {
         if (node.importClause.namedBindings.elements) {
           children('named', node.importClause.namedBindings.elements);
+        } else if (node.importClause.namedBindings.name) {
+          // import * as Name from '...' — namespace import. Imports are never
+          // lowered (they resolve at the type level), so record the binding's
+          // local name node so the validator can track the symbol.
+          child('nameNode', node.importClause.namedBindings.name);
         } else {
           out.kind = 'Unsupported';
           set('text', 'import *');

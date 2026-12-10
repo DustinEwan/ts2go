@@ -481,6 +481,11 @@ func (w *walker) statement(n *frontendast.Node) {
 			sym := symbolOf(n.DefaultName)
 			w.decls[sym] = Decl{Symbol: sym, Name: nodeName(n.DefaultName), Kind: DeclVariable, File: n.File}
 		}
+		if n.NameNode != nil && symbolOf(n.NameNode) != "" {
+			// import * as Name — namespace binding; track the local symbol.
+			sym := symbolOf(n.NameNode)
+			w.decls[sym] = Decl{Symbol: sym, Name: nodeName(n.NameNode), Kind: DeclVariable, File: n.File}
+		}
 		for _, spec := range n.Named {
 			if spec.Kind != "ImportSpecifier" {
 				w.fail("TSG1004", spec, "unsupported import specifier")
