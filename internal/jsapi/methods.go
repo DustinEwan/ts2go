@@ -118,6 +118,10 @@ var methodReceivers = map[string][]Receiver{
 	"style":         {ReceiverObject},
 	"getFgAnsi":     {ReceiverObject},
 	"getBgAnsi":     {ReceiverObject},
+	// Host-served TUI surface (Pi custom-overlay factory). The first factory
+	// argument is the host-owned TUI object; requestRender is provided by the
+	// host bridge, not declared in extension source.
+	"requestRender": {ReceiverObject},
 	// Date.prototype members served by the runtime Date object.
 	"getTime":            {ReceiverObject},
 	"toISOString":        {ReceiverObject},
