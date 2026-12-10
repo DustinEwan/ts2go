@@ -2594,7 +2594,14 @@ func (e *emitter) objectLiteral(n *hir.Expr) string {
 			b.WriteString("; tsgo.SpreadObjectInto(o, " + e.expr(p.Spread) + ")")
 			continue
 		}
-		key := "tsgo.Key(" + strconv.Quote(p.Name) + ")"
+		var key string
+		if p.Key != nil {
+			// Computed key: the key expression evaluates to a Value at runtime;
+			// tsgo.Set coerces it to a property key via propertyKey.
+			key = e.expr(p.Key)
+		} else {
+			key = "tsgo.Key(" + strconv.Quote(p.Name) + ")"
+		}
 		b.WriteString("; tsgo.Set(o, " + key + ", " + e.expr(p.Value) + ")")
 	}
 	b.WriteString("; return o }()")

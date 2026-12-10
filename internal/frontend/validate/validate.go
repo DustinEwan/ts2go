@@ -783,8 +783,11 @@ func (w *walker) expression(n *frontendast.Node) {
 			switch p.Kind {
 			case "PropertyAssignment":
 				if p.Computed {
-					w.fail("TSG2001", p, "computed property keys are unsupported")
-					continue
+					// Computed key: the bracketed expression is evaluated at
+					// runtime to build the key. Walk it for nested diagnostics.
+					if p.NameNode != nil && p.NameNode.Expression != nil {
+						w.expression(p.NameNode.Expression)
+					}
 				}
 				w.expression(p.Initializer)
 			case "ShorthandPropertyAssignment":

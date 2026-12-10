@@ -254,6 +254,13 @@ function serialize(sourceFile, checker, node, ctx) {
       out.kind = 'ObjectLiteral';
       children('properties', node.properties);
       break;
+    case ts.SyntaxKind.ComputedPropertyName:
+      // A computed property key, e.g. the `[expr]` in `{ [expr]: value }`.
+      // Capture the bracketed expression so the emitter can build the key at
+      // runtime instead of rejecting the object literal.
+      out.kind = 'ComputedPropertyName';
+      child('expression', node.expression);
+      break;
     case ts.SyntaxKind.PropertyAssignment:
       out.kind = 'PropertyAssignment';
       child('nameNode', node.name);

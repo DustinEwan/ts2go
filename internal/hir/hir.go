@@ -150,6 +150,10 @@ type Property struct {
 	Symbol   string
 	Value    *Expr
 	Computed bool
+	// Key, when non-nil, is the computed key expression for a computed
+	// property assignment (`{ [expr]: value }`). It takes precedence over Name
+	// when emitting the object literal.
+	Key    *Expr
 	// Spread, when non-nil, marks this entry as an object spread of the
 	// given expression rather than a named property assignment.
 	Spread *Expr

@@ -116,6 +116,21 @@ func symbolOf(n *ast.Node) string {
 	return ""
 }
 
+// computedPropertyKey extracts the bracketed expression of a computed object
+// property key (`{ [expr]: value }`). The property's NameNode is a
+// ComputedPropertyName node whose Expression holds the key; for non-computed
+// or shorthand properties this returns nil.
+func (b *Builder) computedPropertyKey(prop *ast.Node) *Expr {
+	name := declarationName(prop)
+	if name == nil || !prop.Computed {
+		return nil
+	}
+	if name.Expression == nil {
+		return nil
+	}
+	return b.expr(name.Expression)
+}
+
 func (b *Builder) exprWithType(e *Expr, n *ast.Node, defaultType string) *Expr {
 	if e == nil || n == nil {
 		return e
@@ -264,11 +279,13 @@ func (b *Builder) expr(n *ast.Node) *Expr {
 					value.Symbol = prop.Symbol
 				}
 			}
+			computedKey := b.computedPropertyKey(prop)
 			e.Props = append(e.Props, Property{
 				Name:     name,
 				Symbol:   symbolOf(declarationName(prop)),
 				Value:    b.expr(value),
 				Computed: prop.Computed,
+				Key:      computedKey,
 				Span:     prop.Span(),
 			})
 		}

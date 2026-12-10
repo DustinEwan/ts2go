@@ -732,3 +732,25 @@ export const widget = { ...{}, label: "title" };`
 		t.Fatalf("object spread with named property should be supported: %s", r.Diagnostics.Render(nil))
 	}
 }
+
+// Computed property keys (`{ [expr]: value }`) are supported; the key
+// expression is evaluated at runtime and must not regress to TSG2001.
+func TestComputedPropertyKeySupported(t *testing.T) {
+	src := `
+declare function print(value: string): void;
+const KEY = "depth";
+const env = { [KEY]: "3" };
+print(env[KEY]);
+const dyn = "myKey";
+const obj = { [dyn]: 42, literal: 7 };
+print(String(obj[dyn]));
+print(String(obj["literal"]));
+`
+	r := validate.Validate(snapshot(t, src), "main.ts")
+	if r.Diagnostics.HasErrors() {
+		t.Fatalf("unexpected diagnostics: %s", r.Diagnostics.Render(nil))
+	}
+	if strings.Contains(codes(r), "TSG2001") {
+		t.Fatalf("computed property key should be supported: %s", r.Diagnostics.Render(nil))
+	}
+}
