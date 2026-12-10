@@ -1708,6 +1708,10 @@ func (e *emitter) expr(n *hir.Expr) string {
 		return "tsgo.Undefined"
 	case hir.ExprThis:
 		return "this"
+	case hir.JSDelete:
+		// `delete obj.prop` / `delete obj[key]` lowers to tsgo.Delete, which
+		// returns a boolean. Left is the target object, Right is the key.
+		return "tsgo.Bool(tsgo.Delete(" + e.expr(n.Left) + ", " + e.expr(n.Right) + "))"
 	case hir.ExprIdentifier:
 		return e.identifier(n)
 	case hir.ExprMember:

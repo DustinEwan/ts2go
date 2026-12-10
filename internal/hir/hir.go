@@ -71,6 +71,7 @@ const (
 	JSObjectRest    = "JS.ObjectRest"
 	JSOptionalGet   = "JS.OptionalGet"
 	JSOptionalCall  = "JS.OptionalCall"
+	JSDelete        = "JS.Delete"
 )
 
 var binaryOps = map[string]string{

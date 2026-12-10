@@ -221,6 +221,12 @@ function serialize(sourceFile, checker, node, ctx) {
       out.kind = 'Await';
       child('expression', node.expression);
       break;
+    case ts.SyntaxKind.DeleteExpression:
+      // `delete obj.prop` removes a property. The operand is a property
+      // access or element access; the emitter lowers it to tsgo.Delete.
+      out.kind = 'Delete';
+      child('expression', node.expression);
+      break;
     case ts.SyntaxKind.CallExpression:
       out.kind = 'Call';
       child('callee', node.expression);

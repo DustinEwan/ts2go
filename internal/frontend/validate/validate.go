@@ -727,6 +727,18 @@ func (w *walker) expression(n *frontendast.Node) {
 			return
 		}
 		w.expression(n.Operand)
+	case "Delete":
+		// `delete obj.prop` / `delete obj[key]` is supported; the operand must
+		// be a member or element access (handled by the HIR lowering).
+		if n.Expression == nil {
+			w.fail("TSG1001", n, "delete requires an operand")
+			return
+		}
+		if n.Expression.Kind != "Member" {
+			w.fail("TSG1001", n, "delete requires a property or element access operand")
+			return
+		}
+		w.expression(n.Expression)
 	case "Await":
 		if !w.awaitable {
 			w.fail("TSG4001", n, "await is only supported in async functions or at program top level")

@@ -131,6 +131,34 @@ func (b *Builder) computedPropertyKey(prop *ast.Node) *Expr {
 	return b.expr(name.Expression)
 }
 
+// deleteExpr lowers `delete obj.prop` / `delete obj[key]` to a JS.Delete
+// expression. The operand must be a member or element access; anything else
+// returns nil so the validator can fail closed.
+func (b *Builder) deleteExpr(operand *ast.Node) *Expr {
+	if operand == nil || operand.Kind != "Member" {
+		return nil
+	}
+	target := &Expr{Kind: JSDelete, Operator: "delete"}
+	// Reuse the member lowering to build the object and key, then split them.
+	member := b.expr(operand)
+	if member == nil {
+		return nil
+	}
+	// member.Object is the target; the key is either Name (static) or
+	// Computed (dynamic).
+	var key *Expr
+	if member.Computed != nil {
+		key = member.Computed
+	} else if member.Name != "" {
+		key = &Expr{Kind: ExprString, Text: member.Name, Type: "string"}
+	} else {
+		return nil
+	}
+	target.Left = member.Object
+	target.Right = key
+	return target
+}
+
 func (b *Builder) exprWithType(e *Expr, n *ast.Node, defaultType string) *Expr {
 	if e == nil || n == nil {
 		return e
@@ -199,6 +227,13 @@ func (b *Builder) expr(n *ast.Node) *Expr {
 			return nil
 		}
 		e = &Expr{Kind: kind, Operator: n.Operator, Operand: b.expr(n.Operand)}
+	case "Delete":
+		// `delete obj.prop` / `delete obj[key]` lowers to tsgo.Delete. The
+		// operand is split into the target object and the property key.
+		e = b.deleteExpr(n.Expression)
+		if e == nil {
+			return nil
+		}
 	case "Conditional":
 		e = &Expr{
 			Kind:      ExprConditional,

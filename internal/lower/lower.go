@@ -58,6 +58,7 @@ var runtimeOps = map[string]string{
 	hir.JSRightShift:    "RightShift",
 	hir.JSUnsignedShift: "UnsignedRightShift",
 	hir.JSTypeOf:        "TypeOf",
+	hir.JSDelete:        "Delete",
 }
 
 // LowerOptions configures library-mode emission metadata.
