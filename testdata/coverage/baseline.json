@@ -389,15 +389,15 @@
     {
       "name": "unsupported-syntax",
       "path": "unsupported-syntax",
-      "hash": "00e4b40d517e1240e5c6d4fada088f29342034b5e84d3396bf08aebdc79ac188",
+      "hash": "e88b89a3bfeac2e56f8fe12c6a3c6727f32efc16c9b0236e8b80d51af18fa3f0",
       "tier": "D",
-      "reason": "diagnostics: TSG1002",
+      "reason": "diagnostics: TSG2001",
       "errors": 1,
       "warnings": 0,
       "rewritten": false,
       "parity": "not-checked",
       "codes": [
-        "TSG1002"
+        "TSG2001"
       ]
     },
     {

@@ -24,5 +24,7 @@ jobs:
         run: go vet ./...
       - name: Build
         run: go build ./...
+      - name: Check generated artifacts are current
+        run: make check-generated
       - name: Test
         run: go test ./... -count=1

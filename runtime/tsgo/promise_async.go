@@ -83,7 +83,7 @@ func AsyncMain(start func(resolve, reject func(Value)) Value) (code int) {
 		reject(reason)
 		code = 1
 	})
-	for len(microtaskQueue) > 0 {
+	for microtaskQueue.Len() > 0 {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {

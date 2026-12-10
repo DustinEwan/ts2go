@@ -4,50 +4,42 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/DustinEwan/ts2go/runtime/prim"
 )
 
-// thrownValue is the private panic payload used by Throw. RecoverThrown only
-// accepts this payload, so ordinary Go panics are never mistaken for JS throws.
-type thrownValue struct {
-	value Value
-}
-
-// Throw raises a JavaScript value as a runtime exception.
+// Throw raises a JavaScript value as a runtime exception. The throw model
+// lives in prim.Throw: a single private panic payload carries the thrown
+// value (here, the Value itself) so ordinary Go panics are never mistaken
+// for JS throws.
 func Throw(v Value) {
-	panic(thrownValue{value: v})
+	prim.Throw(v)
 }
 
 // RecoverThrown extracts a thrown JavaScript value from a recover() result.
 func RecoverThrown(r any) (Value, bool) {
-	switch x := r.(type) {
-	case thrownValue:
-		return x.value, true
-	case *thrownValue:
-		if x != nil {
-			return x.value, true
-		}
+	v, ok := prim.RecoverThrown(r)
+	if !ok {
+		return Undefined, false
 	}
-	return Undefined, false
+	x, ok := v.(Value)
+	if !ok {
+		return Undefined, false
+	}
+	return x, true
 }
 
 // TryCatch runs body, calling catch with the thrown JavaScript value if body
 // throws. If catch is nil, the throw is re-raised. Go panics are not caught.
 func TryCatch(body func(), catch func(Value)) {
-	defer func() {
-		r := recover()
-		if r == nil {
+	prim.TryCatch(body, func(v any) {
+		if catch == nil {
+			prim.Throw(v)
 			return
 		}
-		v, ok := RecoverThrown(r)
-		if !ok {
-			panic(r)
-		}
-		if catch == nil {
-			panic(r)
-		}
-		catch(v)
-	}()
-	body()
+		val, _ := v.(Value)
+		catch(val)
+	})
 }
 
 // CompletionKind describes how a statement block completed.

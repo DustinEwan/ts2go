@@ -1,10 +1,27 @@
 package tsgo
 
-// Microtasks are queued in FIFO order. The runtime is single-threaded, like
-// the JavaScript event loop it models, so no locking is needed here.
-var microtaskQueue []microtask
+import (
+	"github.com/DustinEwan/ts2go/runtime/prim"
+)
 
-var microtasksRunning bool
+// Microtasks are queued in FIFO order through prim.MicrotaskQueue, which
+// owns the drain protocol (a nested drain is a no-op; tasks enqueued during
+// a drain run in the same drain). The queue is single-threaded under the
+// legacy lowering profile; the goroutine-async profile (goroutine_async.go)
+// enqueues from body goroutines, and prim.MicrotaskQueue serializes that.
+var microtaskQueue prim.MicrotaskQueue
+
+// lastMicrotaskResult carries the completion value of the task currently
+// being drained. The runtime is single-threaded, so one slot is enough.
+var lastMicrotaskResult Value
+
+// queueMicrotaskTask enqueues run as a microtask.
+func queueMicrotaskTask(run func() Value) {
+	microtaskQueue.Enqueue(func() { lastMicrotaskResult = run() })
+	// A goroutine-async program boundary may be asleep on an empty queue
+	// waiting for exactly this; nudge it. A no-op under the legacy profile.
+	notifyGAsync()
+}
 
 // QueueMicrotask appends fn to the microtask queue and returns undefined,
 // matching JavaScript's void-returning global. Nil callbacks are ignored.
@@ -12,17 +29,8 @@ func QueueMicrotask(fn func() Value) Value {
 	if fn == nil {
 		return Undefined
 	}
-	microtaskQueue = append(microtaskQueue, microtask{fn: fn})
+	queueMicrotaskTask(fn)
 	return Undefined
-}
-
-type microtask struct {
-	fn          func() Value
-	reaction    promiseReaction
-	batch       *batchChainTask
-	state       promiseState
-	value       Value
-	hasReaction bool
 }
 
 // batchChainTask runs all first callbacks of a Promise.all chain batch in one
@@ -38,7 +46,7 @@ type batchChainTask struct {
 }
 
 func queueBatchChain(task *batchChainTask) {
-	microtaskQueue = append(microtaskQueue, microtask{batch: task})
+	queueMicrotaskTask(func() Value { return executeBatchChain(task) })
 }
 
 func executeBatchChain(task *batchChainTask) Value {
@@ -119,19 +127,13 @@ func batchAllResult(task *batchChainTask, index int, value float64) {
 	}
 }
 
+// RunMicrotasks drains the queue (tasks enqueued during the drain included)
+// and returns the last task's completion value. A throwing microtask is
+// reported and does not prevent later tasks from running. A nested drain is
+// a no-op; the outer drain continues after the current task returns.
 func RunMicrotasks() Value {
-	if microtasksRunning {
-		// A nested drain is a no-op; the outer drain continues after the
-		// current task returns.
-		return Undefined
-	}
-	microtasksRunning = true
-	defer func() { microtasksRunning = false }()
-
 	last := Undefined
-	for len(microtaskQueue) > 0 {
-		task := microtaskQueue[0]
-		microtaskQueue = microtaskQueue[1:]
+	microtaskQueue.Drain(func(fn func()) {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
@@ -142,16 +144,10 @@ func RunMicrotasks() Value {
 					panic(r)
 				}
 			}()
-			switch {
-			case task.batch != nil:
-				last = executeBatchChain(task.batch)
-			case task.hasReaction:
-				last = executePromiseReaction(task.reaction, task.state, task.value)
-			default:
-				last = task.fn()
-			}
+			fn()
+			last = lastMicrotaskResult
 		}()
-	}
+	})
 	// Reactions attached by any task in this drain have now had their chance
 	// to mark a rejection handled. Report only once the queue is empty.
 	reportUnhandledRejections()
@@ -161,14 +157,14 @@ func RunMicrotasks() Value {
 // ResetMicrotasks discards all pending microtasks. It is intended for tests
 // and program boundaries.
 func ResetMicrotasks() {
-	microtaskQueue = nil
+	microtaskQueue.Reset()
 	resetUnhandledRejections()
 }
 
 // runMicrotasksAtBoundary drains everything queued before Main returns. A
 // throwing microtask is reported and does not prevent later tasks from running.
 func runMicrotasksAtBoundary() {
-	for len(microtaskQueue) > 0 {
+	for microtaskQueue.Len() > 0 {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {

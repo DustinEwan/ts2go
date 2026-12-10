@@ -505,6 +505,9 @@ type LowerOptions struct {
 	HostABI     string
 
 	SourceHash string
+	// Profile is the lowering profile (default ProfileLegacy). There is no
+	// CLI/env surface; the dual-run harness sets ProfileStatic programmatically.
+	Profile mir.Profile
 }
 
 // Lower assigns stable Go identifiers and explicit runtime operations.
@@ -554,6 +557,7 @@ func LowerWithOptions(p *hir.Program, opts LowerOptions) *mir.Program {
 
 		SourceHash: opts.SourceHash,
 		AsyncEntry: hasTopLevelAwait(p),
+		Profile:    opts.Profile,
 	}
 }
 

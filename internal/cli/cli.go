@@ -77,6 +77,8 @@ func Run(args []string) int {
 		return runCheck(args[1:])
 	case "coverage":
 		return runCoverage(args[1:])
+	case "emit-stats":
+		return runEmitStats(args[1:])
 	case "library":
 		return runLibrary(args[1:])
 
@@ -95,6 +97,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   ts2go check [path] [--entry file] [--json]
   ts2go coverage [path] [--baseline file] [--json]
+  ts2go emit-stats [path] [--json]
   ts2go build [path] [-o outDir] [-m module] [--entry file] [--sourcemap]
   ts2go library [path] [-o outDir] [-m module] [--package name] [--host-import path] [--host-package name] [--host-abi id] [--entry file] [--check] [--json]
 

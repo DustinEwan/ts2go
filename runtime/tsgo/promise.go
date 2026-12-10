@@ -720,12 +720,7 @@ func PromiseThenNum(promise Value, callback func(float64) float64) Value {
 }
 
 func queuePromiseReaction(state promiseState, reaction promiseReaction, value Value) {
-	microtaskQueue = append(microtaskQueue, microtask{
-		reaction:    reaction,
-		state:       state,
-		value:       value,
-		hasReaction: true,
-	})
+	queueMicrotaskTask(func() Value { return executePromiseReaction(reaction, state, value) })
 }
 
 func executePromiseReaction(reaction promiseReaction, state promiseState, value Value) Value {

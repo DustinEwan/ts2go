@@ -1,4 +1,8 @@
-const pairs: [string, number][] = [["a", 1]];
-for (const [name, count] of pairs) {
-  console.log(name + ":" + String(count));
+class Base {
+  greet(): string {
+    return "hi";
+  }
 }
+class Derived extends Base {}
+const d = new Derived();
+console.log(d.greet());

@@ -117,3 +117,152 @@ tokens, RegExp/Date subset helpers, UTF-16 boundaries, and
 property-enumeration parity. `Proxy`, `Reflect`, descriptors, getters/setters,
 prototype mutation, full `Intl`, workers, and arbitrary dynamic objects
 remain fail-closed. Pinned-Node oracle tests cover each admitted helper.
+
+<!-- BEGIN GENERATED: builtin surface -->
+## Builtin surface (generated)
+
+Derived from `internal/builtins`; regenerate with `make generate`. This is
+the compiler-admitted JS surface: everything outside this table fails closed.
+
+### Ambient globals
+
+| Name | Kind | Notes |
+|---|---|---|
+| `assertNotCancelled` | global function (closed: direct calls only) |  |
+| `awaitCancellation` | global function (closed: direct calls only) |  |
+| `cancelToken` | global function (closed: direct calls only) |  |
+| `clearInterval` | global function (closed: direct calls only) |  |
+| `clearTimeout` | global function (closed: direct calls only) |  |
+| `createCancellationToken` | global function (closed: direct calls only) |  |
+| `setInterval` | global function (closed: direct calls only) |  |
+| `setTimeout` | global function (closed: direct calls only) |  |
+| `tokenCancelled` | global function (closed: direct calls only) |  |
+
+### Namespace members
+
+| Namespace | Members |
+|---|---|
+| `Array` | `from` `isArray` |
+| `Boolean` | `` |
+| `Date` | `now` |
+| `JSON` | `parse` `stringify` |
+| `Math` | `E` `LN10` `LN2` `LOG10E` `LOG2E` `PI` `SQRT1_2` `SQRT2` `abs` `ceil` `exp` `floor` `log` `max` `min` `pow` `random` `round` `sqrt` `trunc` |
+| `Number` | `EPSILON` `MAX_SAFE_INTEGER` `MAX_VALUE` `MIN_SAFE_INTEGER` `MIN_VALUE` `NEGATIVE_INFINITY` `NaN` `POSITIVE_INFINITY` `isFinite` `isInteger` `isNaN` `isSafeInteger` `parseFloat` `parseInt` |
+| `Object` | `entries` `fromEntries` `keys` `values` |
+| `Promise` | `all` `allSettled` `any` `race` `reject` `resolve` |
+| `String` | `fromCharCode` `raw` |
+| `TS2GO_CANCELLATION` | `assert` `await` `cancel` `cancelled` `new` |
+| `TS2GO_CONFORMANCE` | `flags` `fromMillis` `keys` `match` `utc` `utf16At` `utf16CodeUnitAt` `utf16Ensemble` `utf16FromGo` `utf16FromUnits` `utf16Length` `utf16ToGo` |
+| `TS2GO_TIMERS` | `clearInterval` `clearTimeout` `drain` `pending` `reset` `run` `setInterval` `setTimeout` |
+| `console` | `error` `info` `log` `warn` |
+| `process` | `argv` `cwd` `env` `execPath` `exit` `pid` `platform` `version` |
+
+### Prototype methods
+
+| Method | Receivers | Surface |
+|---|---|---|
+| `add` | Set | prototype |
+| `addEventListener` | Object | host |
+| `apply` | Function | prototype |
+| `at` | String, Array | prototype |
+| `bg` | Object | host |
+| `bind` | Function | prototype |
+| `bold` | Object | host |
+| `call` | Function | prototype |
+| `catch` | Promise | prototype |
+| `charAt` | String | prototype |
+| `charCodeAt` | String | prototype |
+| `clear` | Map, Set | prototype |
+| `codePointAt` | String | prototype |
+| `concat` | String, Array | prototype |
+| `copyWithin` | Array | prototype |
+| `delete` | Map, Set, WeakMap | prototype |
+| `end` | Object | host |
+| `endsWith` | String | prototype |
+| `entries` | Map, Set | prototype |
+| `every` | Array | prototype |
+| `fg` | Object | host |
+| `fill` | Array | prototype |
+| `filter` | Array | prototype |
+| `finally` | Promise | prototype |
+| `find` | Array | prototype |
+| `findIndex` | Array | prototype |
+| `findLast` | Array | prototype |
+| `findLastIndex` | Array | prototype |
+| `flat` | Array | prototype |
+| `flatMap` | Array | prototype |
+| `forEach` | Array, Map, Set | prototype |
+| `fromEntries` | Object | prototype |
+| `get` | Map, WeakMap | prototype |
+| `getBgAnsi` | Object | host |
+| `getDate` | Object | intrinsic |
+| `getDay` | Object | intrinsic |
+| `getFgAnsi` | Object | host |
+| `getFullYear` | Object | intrinsic |
+| `getHours` | Object | intrinsic |
+| `getMilliseconds` | Object | intrinsic |
+| `getMinutes` | Object | intrinsic |
+| `getMonth` | Object | intrinsic |
+| `getSeconds` | Object | intrinsic |
+| `getTime` | Object | intrinsic |
+| `has` | Map, Set, WeakMap | prototype |
+| `hasOwnProperty` | Object | prototype |
+| `includes` | String, Array | prototype |
+| `indexOf` | String, Array | prototype |
+| `inverse` | Object | host |
+| `italic` | Object | host |
+| `join` | Array | prototype |
+| `keys` | Map, Set | prototype |
+| `kill` | Object | host |
+| `lastIndexOf` | String, Array | prototype |
+| `localeCompare` | String | prototype |
+| `map` | Array | prototype |
+| `match` | String | prototype |
+| `padEnd` | String | prototype |
+| `padStart` | String | prototype |
+| `pop` | Array | prototype |
+| `propertyIsEnumerable` | Object | prototype |
+| `push` | Array | prototype |
+| `reduce` | Array | prototype |
+| `reduceRight` | Array | prototype |
+| `removeEventListener` | Object | host |
+| `repeat` | String | prototype |
+| `replace` | String | prototype |
+| `requestRender` | Object | host |
+| `reverse` | Array | prototype |
+| `set` | Map, WeakMap | prototype |
+| `setDate` | Object | intrinsic |
+| `setHours` | Object | intrinsic |
+| `setTime` | Object | intrinsic |
+| `shift` | Array | prototype |
+| `slice` | String, Array | prototype |
+| `some` | Array | prototype |
+| `sort` | Array | prototype |
+| `splice` | Array | prototype |
+| `split` | String | prototype |
+| `startsWith` | String | prototype |
+| `strikethrough` | Object | host |
+| `style` | Object | host |
+| `substr` | String | prototype |
+| `substring` | String | prototype |
+| `test` | RegExp | prototype |
+| `then` | Promise | prototype |
+| `toFixed` | Number | prototype |
+| `toISOString` | Object | intrinsic |
+| `toLocaleDateString` | Object | intrinsic |
+| `toLocaleLowerCase` | String | prototype |
+| `toLocaleString` | Number | prototype |
+| `toLocaleTimeString` | Object | intrinsic |
+| `toLocaleUpperCase` | String | prototype |
+| `toLowerCase` | String | prototype |
+| `toString` | Object, Array, Function, Map, Set | prototype |
+| `toTimeString` | Object | intrinsic |
+| `toUpperCase` | String | prototype |
+| `trim` | String | prototype |
+| `trimEnd` | String | prototype |
+| `trimStart` | String | prototype |
+| `underline` | Object | host |
+| `unshift` | Array | prototype |
+| `valueOf` | Object, Array, Map, Set | prototype |
+| `values` | Map, Set | prototype |
+<!-- END GENERATED: builtin surface -->

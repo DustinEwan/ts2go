@@ -2,12 +2,13 @@
 package validate
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/DustinEwan/ts2go/internal/builtins"
 	"github.com/DustinEwan/ts2go/internal/diag"
 	frontendast "github.com/DustinEwan/ts2go/internal/frontend/ast"
-	"github.com/DustinEwan/ts2go/internal/jsapi"
 	"github.com/DustinEwan/ts2go/internal/lower"
 	"github.com/DustinEwan/ts2go/internal/source"
 )
@@ -79,10 +80,6 @@ var allowedGlobals = map[string]bool{
 	"process": true,
 }
 
-var helperNamespaces = map[string]bool{
-	"TS2GO_TIMERS": true, "TS2GO_CONFORMANCE": true, "TS2GO_CANCELLATION": true,
-}
-
 // namespaceMemberAccess reports whether n is a member read whose receiver is an
 // ambient namespace global (Date, Math, JSON, ...) or a namespace member itself
 // (Date.now). Those receivers are intrinsic/runtime values with no conformant
@@ -99,60 +96,6 @@ func namespaceMemberAccess(n *frontendast.Node) bool {
 		return namespaceOf(n.Object) != "" || namespaceMemberAccess(n.Object)
 	}
 	return false
-}
-
-// unsafeMembers is the fail-closed blocklist of property reads with no conformant
-// lowering on any receiver. Function.prototype methods (call/apply/bind) are NOT
-// listed here: they are catalogued in the JS API registry and implemented in the
-// runtime, so they are gated per-receiver instead (see memberName).
-var unsafeMembers = map[string]bool{
-	"prototype": true, "constructor": true, "__proto__": true,
-}
-
-// functionPrototypeMembers are Function.prototype methods. They are legal on real
-// function values but must be rejected on ambient-namespace receivers.
-var functionPrototypeMembers = map[string]bool{
-	"call": true, "apply": true, "bind": true,
-}
-
-// closedHelpers are runtime entry points with no conformant JavaScript object
-// semantics. Only direct calls are allowed; reading them as values, passing
-// them as callbacks, or accessing their members is rejected.
-var closedHelpers = map[string]bool{
-	"setTimeout": true, "setInterval": true, "clearTimeout": true,
-	"clearInterval": true, "createCancellationToken": true, "cancelToken": true,
-	"tokenCancelled": true, "awaitCancellation": true, "assertNotCancelled": true,
-}
-
-// namespaceMembers is the fail-closed allowlist of members on ambient
-// namespace globals. Each entry must correspond to a real runtime/tsgo export;
-// anything else would lower to tsgo.Undefined or to an undeclared Go value.
-var namespaceMembers = map[string]map[string]bool{
-	"Math": {
-		// Constants defined by Math.
-		"PI": true, "E": true, "LN10": true, "LN2": true,
-		"LOG10E": true, "LOG2E": true, "SQRT1_2": true, "SQRT2": true,
-		// Methods implemented in runtime/tsgo/globals.go.
-		"abs": true, "ceil": true, "exp": true, "floor": true, "log": true, "max": true,
-		"min": true, "pow": true, "random": true, "round": true, "sqrt": true, "trunc": true,
-	},
-	"Date":    {"now": true},
-	"process": {"env": true, "platform": true, "cwd": true, "exit": true, "argv": true, "pid": true, "version": true},
-	"JSON":    {"parse": true, "stringify": true},
-	"Array":   {"isArray": true, "from": true},
-	"String":  {"fromCharCode": true, "raw": true},
-	"console": {"log": true, "error": true, "warn": true, "info": true},
-	"Promise": {"resolve": true, "reject": true, "all": true, "race": true, "allSettled": true, "any": true},
-	// Number exposes static predicate/parse members and the standard numeric
-	// constants; Boolean has none.
-	"Number": {
-		"isNaN": true, "isInteger": true, "isFinite": true, "isSafeInteger": true,
-		"parseInt": true, "parseFloat": true,
-		"MAX_SAFE_INTEGER": true, "MIN_SAFE_INTEGER": true,
-		"POSITIVE_INFINITY": true, "NEGATIVE_INFINITY": true, "NaN": true,
-		"EPSILON": true, "MAX_VALUE": true, "MIN_VALUE": true,
-	},
-	"Boolean": {},
 }
 
 func Validate(snapshot *frontendast.Snapshot, entry string, allowedModules ...string) Result {
@@ -698,7 +641,7 @@ func (w *walker) expression(n *frontendast.Node) {
 			w.fail("TSG1004", n, "CommonJS global %q is unsupported; use a static local import", name)
 			return
 		}
-		if n.Symbol == "" && !allowedGlobals[name] && !closedHelpers[name] {
+		if n.Symbol == "" && !allowedGlobals[name] && !builtins.IsClosedHelper(name) {
 			w.fail("TSG3001", n, "unresolved global %q is unsupported", name)
 		}
 	case "This":
@@ -926,7 +869,7 @@ func helperName(n *frontendast.Node) string {
 		return ""
 	}
 	name := nodeName(n)
-	if closedHelpers[name] || helperNamespaces[name] {
+	if builtins.IsClosedHelper(name) || builtins.IsHelperNamespace(name) {
 		return name
 	}
 	return ""
@@ -961,7 +904,7 @@ func namespaceOf(n *frontendast.Node) string {
 		return ""
 	}
 	name := nodeName(n)
-	if _, ok := namespaceMembers[name]; ok || helperNamespaces[name] {
+	if builtins.IsNamespace(name) {
 		return name
 	}
 	return ""
@@ -991,27 +934,27 @@ func (w *walker) memberName(n *frontendast.Node) {
 			w.fail("TSG1001", n, "computed member access on namespace %q is unsupported", ns)
 			return
 		}
-		if key := n.ComputedExpr; key != nil && key.Kind == "StringLiteral" && unsafeMembers[key.Text] {
+		if key := n.ComputedExpr; key != nil && key.Kind == "StringLiteral" && builtins.IsUnsafeMember(key.Text) {
 			w.fail("TSG3002", n, "member %q is unsupported", key.Text)
 		}
 		return
 	}
 	name := n.Name
-	if unsafeMembers[name] {
+	if builtins.IsUnsafeMember(name) {
 		w.fail("TSG3002", n, "member %q is unsupported", name)
 		return
 	}
-	if functionPrototypeMembers[name] && namespaceMemberAccess(n.Object) {
+	if slices.Contains(builtins.FunctionPrototypeMembers(), name) && namespaceMemberAccess(n.Object) {
 		w.fail("TSG3002", n, "member %q is unsupported", name)
 		return
 	}
 	if ns := namespaceOf(n.Object); ns != "" {
-		if !jsapi.GlobalNamespaceMember(ns, name) && !namespaceMembers[ns][name] {
+		if !builtins.GlobalNamespaceMember(ns, name) {
 			w.fail("TSG3002", n, "%s.%s is not supported", ns, name)
 		}
 		return
 	}
-	if obj := helperName(n.Object); obj != "" && !helperNamespaces[obj] {
+	if obj := helperName(n.Object); obj != "" && !builtins.IsHelperNamespace(obj) {
 		w.fail("TSG3002", n, "member %q of runtime helper %q is unsupported", name, obj)
 		return
 	}
@@ -1096,7 +1039,7 @@ func (w *walker) call(n *frontendast.Node) {
 				if callee.Object != nil {
 					typeText = callee.Object.TypeText
 				}
-				if !jsapi.Allows(typeText, callee.Name) && !w.hasDeclaredMethod(callee.Name) {
+				if !builtins.Allows(typeText, callee.Name) && !w.hasDeclaredMethod(callee.Name) {
 					w.fail("TSG3002", callee, "method %q is unsupported", callee.Name)
 				}
 			}
@@ -1121,7 +1064,7 @@ func (w *walker) call(n *frontendast.Node) {
 	}
 	if callee.Kind == "Identifier" {
 		if helper := helperName(callee); helper != "" {
-			if !jsapi.GlobalSupported(helper) {
+			if !builtins.GlobalSupported(helper) {
 				w.fail("TSG3001", callee, "runtime helper %q is unsupported", helper)
 			}
 			return

@@ -7,3 +7,6 @@ testdata/corpus/**/node_modules/.cache/
 .ts2go/
 .DS_Store
 bench/work/
+
+# stray generator build artifact (Makefile uses `go run ./tools/builtins-gen`)
+/builtins-gen

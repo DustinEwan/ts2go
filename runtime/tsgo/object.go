@@ -253,6 +253,19 @@ func NewArrayValue() *Array {
 	return newArray()
 }
 
+// NewArrayRaw creates a dense *Array seeded with the given elements, for the
+// static array lowering (P4). Array literals whose shape is known at compile
+// time are emitted as *tsgo.Array (not a boxed tsgo.Value) so that read-only
+// Array methods can be lowered to kernels; this constructor builds that raw
+// instance. It mirrors NewArray's dense layout (no holes) because array
+// literals are always dense.
+func NewArrayRaw(elements ...Value) *Array {
+	a := newArray()
+	a.length = len(elements)
+	a.items = append(a.items, elements...)
+	return a
+}
+
 // LengthNum returns the array length as a JS number.
 func (a *Array) LengthNum() float64 {
 	if a == nil {

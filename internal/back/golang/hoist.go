@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/DustinEwan/ts2go/internal/hir"
+	"github.com/DustinEwan/ts2go/internal/shape"
 )
 
 func (e *emitter) numericCallbackExpr(n *hir.Expr) (string, bool) {
@@ -13,7 +14,7 @@ func (e *emitter) numericCallbackExpr(n *hir.Expr) (string, bool) {
 	if name := e.hoistedFuncs[n]; name != "" && e.hoistedNumeric[n] {
 		return name, true
 	}
-	if n.Kind != hir.ExprFunction || !numericSafeBlock(n.Body, nil, nil) {
+	if n.Kind != hir.ExprFunction || !shape.SafeBlock(n.Body, nil, nil) {
 		return "", false
 	}
 	value, ok := e.emitNumericCallback(n)

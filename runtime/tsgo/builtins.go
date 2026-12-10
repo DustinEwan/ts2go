@@ -2,9 +2,7 @@ package tsgo
 
 import (
 	"math"
-	"sort"
 	"strings"
-	"unicode/utf16"
 )
 
 // builtinMember supplies the small set of built-in methods needed for
@@ -135,511 +133,26 @@ func minInt(a, b int) int {
 	return b
 }
 
+// stringMethod resolves a string receiver's member through the generated
+// dispatch table (runtime/tsgo/dispatch.go, generated from internal/builtins).
+// Members absent from the table fall through to builtinMember's generic
+// ToPrimitive switch (string toString/valueOf) or report not-found.
 func stringMethod(units []uint16, name string) (Value, bool) {
-	switch name {
-	case "charAt":
-		return Native(func(args ...Value) Value {
-			i := intFromValue(Arg(args, 0))
-			if i < 0 || i >= len(units) {
-				return String("")
-			}
-			return StringFromUTF16([]uint16{units[i]})
-		}), true
-	case "charCodeAt", "codePointAt":
-		return Native(func(args ...Value) Value {
-			i := intFromValue(Arg(args, 0))
-			if i < 0 || i >= len(units) {
-				if name == "codePointAt" {
-					return Undefined
-				}
-				return Number(math.NaN())
-			}
-			if name == "charCodeAt" {
-				return Number(float64(units[i]))
-			}
-			if units[i] >= 0xd800 && units[i] <= 0xdbff && i+1 < len(units) && isSurrogatePair(units[i], units[i+1]) {
-				return Number(float64(utf16.DecodeRune(rune(units[i]), rune(units[i+1]))))
-			}
-			return Number(float64(units[i]))
-		}), true
-	case "at":
-		return Native(func(args ...Value) Value {
-			i := signedIndex(Arg(args, 0), len(units))
-			if i < 0 || i >= len(units) {
-				return Undefined
-			}
-			return StringFromUTF16([]uint16{units[i]})
-		}), true
-	case "slice":
-		return Native(func(args ...Value) Value {
-			start := relativeIndex(Arg(args, 0), len(units))
-			end := len(units)
-			if !Arg(args, 1).IsUndefined() {
-				end = relativeIndex(Arg(args, 1), len(units))
-			}
-			return StringFromUTF16(sliceUnits(units, start, end))
-		}), true
-	case "substring":
-		return Native(func(args ...Value) Value {
-			start := clampIndex(toIntegerOrInfinity(Arg(args, 0)), len(units))
-			end := len(units)
-			if !Arg(args, 1).IsUndefined() {
-				end = clampIndex(toIntegerOrInfinity(Arg(args, 1)), len(units))
-			}
-			if start > end {
-				start, end = end, start
-			}
-			return StringFromUTF16(sliceUnits(units, start, end))
-		}), true
-	case "substr":
-		return Native(func(args ...Value) Value {
-			startFloat := toIntegerOrInfinity(Arg(args, 0))
-			if startFloat < 0 {
-				startFloat += float64(len(units))
-			}
-			start := clampIndex(startFloat, len(units))
-			count := toIntegerOrInfinity(Arg(args, 1))
-			if Arg(args, 1).IsUndefined() || math.IsInf(count, 1) || count > float64(len(units)) {
-				count = float64(len(units))
-			}
-			if count <= 0 {
-				return String("")
-			}
-			return StringFromUTF16(sliceUnits(units, start, minInt(len(units), start+int(count))))
-		}), true
-	case "indexOf", "lastIndexOf":
-		return Native(func(args ...Value) Value {
-			needle := Arg(args, 0).ToStringValue().UTF16()
-			if name == "indexOf" {
-				return Number(float64(indexOfUnits(units, needle, fromIndex(Arg(args, 1), len(units)))))
-			}
-			return Number(float64(lastIndexOfUnits(units, needle, lastStringFromIndex(Arg(args, 1), len(units)))))
-		}), true
-	case "includes", "startsWith", "endsWith":
-		return Native(func(args ...Value) Value {
-			needle := Arg(args, 0).ToStringValue().UTF16()
-			switch name {
-			case "startsWith":
-				pos := clampIndex(toIntegerOrInfinity(Arg(args, 1)), len(units))
-				return Bool(len(needle) <= len(units)-pos && sameUnits(units[pos:pos+len(needle)], needle))
-			case "endsWith":
-				end := len(units)
-				if !Arg(args, 1).IsUndefined() {
-					end = clampIndex(toIntegerOrInfinity(Arg(args, 1)), len(units))
-				}
-				return Bool(len(needle) <= end && sameUnits(units[end-len(needle):end], needle))
-			default:
-				pos := fromIndex(Arg(args, 1), len(units))
-				return Bool(indexOfUnits(units, needle, pos) >= 0)
-			}
-		}), true
-	case "split":
-		return Native(func(args ...Value) Value {
-			sepArg := Arg(args, 0)
-			limit := -1
-			if !Arg(args, 1).IsUndefined() {
-				limit = int(Arg(args, 1).ToUint32())
-			}
-			if limit == 0 {
-				return NewArray()
-			}
-			var parts []Value
-			if sepArg.IsUndefined() {
-				parts = []Value{StringFromUTF16(units)}
-			} else {
-				sep := sepArg.ToStringValue().UTF16()
-				if len(sep) == 0 {
-					for _, u := range units {
-						parts = append(parts, StringFromUTF16([]uint16{u}))
-					}
-				} else {
-					start := 0
-					for {
-						i := indexOfUnits(units[start:], sep, 0)
-						if i < 0 {
-							break
-						}
-						at := start + i
-						parts = append(parts, StringFromUTF16(sliceUnits(units, start, at)))
-						start = at + len(sep)
-					}
-					parts = append(parts, StringFromUTF16(sliceUnits(units, start, len(units))))
-				}
-			}
-			if limit >= 0 && len(parts) > limit {
-				parts = parts[:limit]
-			}
-			return NewArray(parts...)
-		}), true
-	case "replace":
-		return Native(func(args ...Value) Value {
-			search := Arg(args, 0)
-			replacement := Arg(args, 1)
-			needle := search.ToStringValue().UTF16()
-			i := indexOfUnits(units, needle, 0)
-			if i < 0 {
-				return StringFromUTF16(append([]uint16(nil), units...))
-			}
-			var repl []uint16
-			if replacement.kind == KindFunction {
-				repl = CallValueOn(replacement, Undefined, StringFromUTF16(needle), Number(float64(i)), StringFromUTF16(units)).ToStringValue().UTF16()
-			} else {
-				repl = expandReplacementUnits(
-					replacement.ToStringValue().UTF16(),
-					needle,
-					units[:i],
-					units[i+len(needle):],
-				)
-			}
-			out := make([]uint16, 0, i+len(repl)+len(units)-i-len(needle))
-			out = append(out, units[:i]...)
-			out = append(out, repl...)
-			out = append(out, units[i+len(needle):]...)
-			return StringFromUTF16(out)
-		}), true
-	case "toLowerCase", "toLocaleLowerCase":
-		return Native(func(_ ...Value) Value { return String(strings.ToLower(utf16ToGo(units))) }), true
-	case "toUpperCase", "toLocaleUpperCase":
-		return Native(func(_ ...Value) Value { return String(strings.ToUpper(utf16ToGo(units))) }), true
-	case "localeCompare":
-		return Native(func(args ...Value) Value {
-			other := utf16ToGo(Arg(args, 0).ToStringValue().UTF16())
-			// Code-point ordering; locale-sensitive collation is out of scope.
-			return Number(float64(strings.Compare(utf16ToGo(units), other)))
-		}), true
-	case "trim", "trimStart", "trimEnd":
-		return Native(func(_ ...Value) Value {
-			text := utf16ToGo(units)
-			switch name {
-			case "trimStart":
-				text = strings.TrimLeftFunc(text, isJSWhitespace)
-			case "trimEnd":
-				text = strings.TrimRightFunc(text, isJSWhitespace)
-			default:
-				text = trimJSWhitespace(text)
-			}
-			return String(text)
-		}), true
-	case "repeat":
-		return Native(func(args ...Value) Value {
-			count := toIntegerOrInfinity(Arg(args, 0))
-			if count < 0 || math.IsInf(count, 1) {
-				Throw(RangeError("Invalid count value"))
-			}
-			if count == 0 || len(units) == 0 {
-				return String("")
-			}
-			if count >= float64(maxJSStringLength)/float64(len(units)) {
-				Throw(RangeError("Invalid string length"))
-			}
-			out := make([]uint16, 0, len(units)*int(count))
-			for i := 0; i < int(count); i++ {
-				out = append(out, units...)
-			}
-			return StringFromUTF16(out)
-		}), true
-	case "concat":
-		return Native(func(args ...Value) Value {
-			out := append([]uint16(nil), units...)
-			for _, a := range args {
-				out = append(out, a.ToStringValue().UTF16()...)
-			}
-			return StringFromUTF16(out)
-		}), true
-	case "padStart", "padEnd":
-		return Native(func(args ...Value) Value {
-			target := toLength(Arg(args, 0))
-			if target >= float64(maxJSStringLength) {
-				Throw(RangeError("Invalid string length"))
-			}
-			if target <= float64(len(units)) {
-				return StringFromUTF16(append([]uint16(nil), units...))
-			}
-			pad := Arg(args, 1)
-			if pad.IsUndefined() {
-				pad = String(" ")
-			} else {
-				pad = pad.ToStringValue()
-			}
-			padUnits := pad.UTF16()
-			if len(padUnits) == 0 {
-				return StringFromUTF16(append([]uint16(nil), units...))
-			}
-			fill := int(target) - len(units)
-			filler := make([]uint16, fill)
-			for i := range filler {
-				filler[i] = padUnits[i%len(padUnits)]
-			}
-			out := make([]uint16, 0, len(units)+fill)
-			if name == "padStart" {
-				out = append(out, filler...)
-				out = append(out, units...)
-			} else {
-				out = append(out, units...)
-				out = append(out, filler...)
-			}
-			return StringFromUTF16(out)
-		}), true
-	case "valueOf", "toString":
-		return Native(func(_ ...Value) Value { return StringFromUTF16(units) }), true
-	case "match":
-		return Native(func(args ...Value) Value {
-			return stringMatch(units, Arg(args, 0))
-		}), true
+	fn, ok := stringMethodTable()[name]
+	if !ok {
+		return Undefined, false
 	}
-	return Undefined, false
+	return Native(func(args ...Value) Value { return fn(units, args) }), true
 }
 
+// arrayMethod resolves an array receiver's member through the generated
+// dispatch table (runtime/tsgo/dispatch.go, generated from internal/builtins).
 func arrayMethod(a *Array, name string) (Value, bool) {
-	self := ArrayValue(a)
-	switch name {
-	case "push":
-		return Native(func(args ...Value) Value { return Number(float64(a.Push(args...))) }), true
-	case "pop":
-		return Native(func(_ ...Value) Value { return a.Pop() }), true
-	case "shift":
-		return Native(func(_ ...Value) Value { return arrayShift(a) }), true
-	case "unshift":
-		return Native(func(args ...Value) Value { return Number(float64(arrayUnshift(a, args...))) }), true
-	case "join", "toString":
-		return Native(func(args ...Value) Value {
-			sep := ","
-			if !Arg(args, 0).IsUndefined() && !Arg(args, 0).IsNull() {
-				sep = Arg(args, 0).GoString()
-			}
-			return String(arrayJoin(a, sep))
-		}), true
-	case "slice":
-		return Native(func(args ...Value) Value { return arraySlice(a, Arg(args, 0), Arg(args, 1)) }), true
-	case "concat":
-		return Native(func(args ...Value) Value { return arrayConcat(a, args) }), true
-	case "indexOf", "lastIndexOf", "includes":
-		return Native(func(args ...Value) Value {
-			needle := Arg(args, 0)
-			if name == "indexOf" {
-				return Number(float64(arrayIndexOf(a, needle, fromIndex(Arg(args, 1), a.length))))
-			}
-			if name == "includes" {
-				return Bool(arrayIncludes(a, needle, fromIndex(Arg(args, 1), a.length)))
-			}
-			return Number(float64(arrayLastIndexOf(a, needle, lastFromIndex(Arg(args, 1), a.length))))
-		}), true
-	case "reverse":
-		return Native(func(_ ...Value) Value {
-			for i, j := 0, a.length-1; i < j; i, j = i+1, j-1 {
-				vi, vj := a.Get(i), a.Get(j)
-				a.Set(j, vi)
-				a.Set(i, vj)
-			}
-			return self
-		}), true
-	case "forEach", "map", "filter", "some", "every", "find", "findIndex", "findLast", "findLastIndex":
-		return Native(func(args ...Value) Value {
-			callback := Arg(args, 0)
-			if callback.kind != KindFunction {
-				Throw(TypeError(name + " callback is not a function"))
-			}
-			thisArg := Arg(args, 1)
-			n := a.length // JS methods snapshot the length before invoking callbacks.
-			switch name {
-			case "forEach":
-				for i := 0; i < n; i++ {
-					if a.Has(i) {
-						CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)
-					}
-				}
-				return Undefined
-			case "map":
-				out := newArray()
-				out.length = n
-				for i := 0; i < n; i++ {
-					if a.Has(i) {
-						out.Set(i, CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self))
-					}
-				}
-				return ArrayValue(out)
-			case "filter":
-				out := newArray()
-				for i := 0; i < n; i++ {
-					if a.Has(i) {
-						v := a.Get(i)
-						if Truthy(CallValueOn(callback, thisArg, v, Number(float64(i)), self)) {
-							out.Push(v)
-						}
-					}
-				}
-				return ArrayValue(out)
-			case "some":
-				for i := 0; i < n; i++ {
-					if a.Has(i) && Truthy(CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)) {
-						return Bool(true)
-					}
-				}
-				return Bool(false)
-			case "every":
-				for i := 0; i < n; i++ {
-					if a.Has(i) && !Truthy(CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)) {
-						return Bool(false)
-					}
-				}
-				return Bool(true)
-			// Unlike the other iterating methods, find/findIndex and their
-			// Last variants also visit holes (with undefined as the value).
-			case "find":
-				for i := 0; i < n; i++ {
-					v := a.Get(i)
-					if Truthy(CallValueOn(callback, thisArg, v, Number(float64(i)), self)) {
-						return v
-					}
-				}
-				return Undefined
-			case "findIndex":
-				for i := 0; i < n; i++ {
-					if Truthy(CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)) {
-						return Number(float64(i))
-					}
-				}
-				return Number(-1)
-			case "findLast":
-				for i := n - 1; i >= 0; i-- {
-					v := a.Get(i)
-					if Truthy(CallValueOn(callback, thisArg, v, Number(float64(i)), self)) {
-						return v
-					}
-				}
-				return Undefined
-			default:
-				for i := n - 1; i >= 0; i-- {
-					if Truthy(CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self)) {
-						return Number(float64(i))
-					}
-				}
-				return Number(-1)
-			}
-		}), true
-	case "reduce", "reduceRight":
-		return Native(func(args ...Value) Value { return arrayReduce(a, name == "reduceRight", args, self) }), true
-	case "sort":
-		return Native(func(args ...Value) Value {
-			compare := Arg(args, 0)
-			if !compare.IsUndefined() && compare.kind != KindFunction {
-				Throw(TypeError("sort comparator is not a function"))
-			}
-			n := a.length
-			// Missing and undefined elements are not passed to the comparator and
-			// are moved to the end in their original relative order.
-			items := make([]Value, 0, n)
-			for i := 0; i < n; i++ {
-				if a.Has(i) {
-					if v := a.Get(i); !v.IsUndefined() {
-						items = append(items, v)
-					}
-				}
-			}
-			sort.SliceStable(items, func(i, j int) bool {
-				x, y := items[i], items[j]
-				if compare.kind == KindFunction {
-					c := CallValueOn(compare, Undefined, x, y).ToNumber()
-					return !math.IsNaN(c) && c < 0
-				}
-				return compareUnits(x.ToStringValue().UTF16(), y.ToStringValue().UTF16()) < 0
-			})
-			i := 0
-			for ; i < len(items); i++ {
-				a.Set(i, items[i])
-			}
-			for ; i < n; i++ {
-				a.Set(i, Undefined)
-			}
-			return self
-		}), true
-	case "at":
-		return Native(func(args ...Value) Value {
-			i := signedIndex(Arg(args, 0), a.length)
-			if i < 0 || i >= a.length {
-				return Undefined
-			}
-			return a.Get(i)
-		}), true
-	case "fill":
-		return Native(func(args ...Value) Value {
-			n := a.length
-			start := relativeIndex(Arg(args, 1), n)
-			end := n
-			if !Arg(args, 2).IsUndefined() {
-				end = relativeIndex(Arg(args, 2), n)
-			}
-			value := Arg(args, 0)
-			for i := start; i < end && i < n; i++ {
-				a.Set(i, value)
-			}
-			return self
-		}), true
-	case "copyWithin":
-		return Native(func(args ...Value) Value {
-			n := a.length
-			target := relativeIndex(Arg(args, 0), n)
-			start := relativeIndex(Arg(args, 1), n)
-			end := n
-			if !Arg(args, 2).IsUndefined() {
-				end = relativeIndex(Arg(args, 2), n)
-			}
-			if end < start {
-				end = start
-			}
-			count := minInt(end-start, n-start)
-			count = minInt(count, n-target)
-			type cell struct {
-				value   Value
-				present bool
-			}
-			source := make([]cell, count)
-			for i := 0; i < count; i++ {
-				source[i] = cell{a.Get(start + i), a.Has(start + i)}
-			}
-			for i, c := range source {
-				if c.present {
-					a.Set(target+i, c.value)
-				} else {
-					a.Set(target+i, Undefined)
-				}
-			}
-			return self
-		}), true
-	case "splice":
-		return Native(func(args ...Value) Value { return arraySplice(a, args) }), true
-	case "flat":
-		return Native(func(args ...Value) Value {
-			depth := toIntegerOrInfinity(Arg(args, 0))
-			if Arg(args, 0).IsUndefined() {
-				depth = 1
-			}
-			if depth < 0 {
-				depth = 0
-			}
-			return arrayFlat(a, depth)
-		}), true
-	case "flatMap":
-		return Native(func(args ...Value) Value {
-			callback := Arg(args, 0)
-			if callback.kind != KindFunction {
-				Throw(TypeError("flatMap callback is not a function"))
-			}
-			thisArg := Arg(args, 1)
-			n := a.length
-			mapped := newArray()
-			mapped.length = n
-			for i := 0; i < n; i++ {
-				if a.Has(i) {
-					mapped.Set(i, CallValueOn(callback, thisArg, a.Get(i), Number(float64(i)), self))
-				}
-			}
-			return arrayFlat(mapped, 1)
-		}), true
-	case "valueOf":
-		return Native(func(_ ...Value) Value { return self }), true
+	fn, ok := arrayMethodTable()[name]
+	if !ok {
+		return Undefined, false
 	}
-	return Undefined, false
+	return Native(func(args ...Value) Value { return fn(a, args) }), true
 }
 
 func arrayShift(a *Array) Value {
@@ -713,6 +226,41 @@ func lastStringFromIndex(v Value, length int) int {
 		return -1
 	}
 	return int(n)
+}
+
+// arrayCopyWithin implements Array.prototype.copyWithin for a raw array:
+// copies a range of elements to a target index, preserving holes, and returns
+// the receiver. Extracted from the arrayMethod dispatch so the ArrayCopyWithin
+// kernel and the dynamic dispatcher share one implementation.
+func arrayCopyWithin(a *Array, args []Value) Value {
+	n := a.length
+	target := relativeIndex(Arg(args, 0), n)
+	start := relativeIndex(Arg(args, 1), n)
+	end := n
+	if !Arg(args, 2).IsUndefined() {
+		end = relativeIndex(Arg(args, 2), n)
+	}
+	if end < start {
+		end = start
+	}
+	count := minInt(end-start, n-start)
+	count = minInt(count, n-target)
+	type cell struct {
+		value   Value
+		present bool
+	}
+	source := make([]cell, count)
+	for i := 0; i < count; i++ {
+		source[i] = cell{a.Get(start + i), a.Has(start + i)}
+	}
+	for i, c := range source {
+		if c.present {
+			a.Set(target+i, c.value)
+		} else {
+			a.Set(target+i, Undefined)
+		}
+	}
+	return ArrayValue(a)
 }
 
 func arraySplice(a *Array, args []Value) Value {

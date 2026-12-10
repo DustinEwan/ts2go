@@ -5,8 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"unicode/utf16"
-	"unicode/utf8"
+
+	"github.com/DustinEwan/ts2go/runtime/prim"
 )
 
 type jsonState struct {
@@ -15,8 +15,8 @@ type jsonState struct {
 	// space is the indentation unit for pretty-printing (JSON.stringify's third
 	// argument). Empty means compact output. replacerKeys is the set of allowed
 	// keys for an array replacer; nil means no key filter.
-	space         string
-	replacerKeys  map[string]bool
+	space        string
+	replacerKeys map[string]bool
 }
 
 // jsonSpaceUnit normalizes JSON.stringify's space argument into an indentation
@@ -469,63 +469,22 @@ func quoteJSONGoString(s string) string {
 
 // quoteJSONString escapes only the characters required by JSON. HTML-sensitive
 // characters are deliberately left unescaped, and valid surrogate pairs are
-// emitted as their UTF-8 rune while lone surrogates use \u escapes.
+// emitted as their UTF-8 rune while lone surrogates use \u escapes. The
+// UTF-16-aware escaping itself lives in prim.EscapeJSONString so the string
+// representation semantics stay in one place (criterion 19).
 func quoteJSONString(units []uint16) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for i := 0; i < len(units); i++ {
-		u := units[i]
-		switch u {
-		case '"':
-			b.WriteString(`\"`)
-			continue
-		case '\\':
-			b.WriteString(`\\`)
-			continue
-		case '\b':
-			b.WriteString(`\b`)
-			continue
-		case '\f':
-			b.WriteString(`\f`)
-			continue
-		case '\n':
-			b.WriteString(`\n`)
-			continue
-		case '\r':
-			b.WriteString(`\r`)
-			continue
-		case '\t':
-			b.WriteString(`\t`)
-			continue
-		}
-		if u < 0x20 {
-			fmt.Fprintf(&b, `\u%04x`, u)
-			continue
-		}
-		if u >= 0xd800 && u <= 0xdfff {
-			if u <= 0xdbff && i+1 < len(units) && isSurrogatePair(u, units[i+1]) {
-				b.WriteRune(utf16.DecodeRune(rune(u), rune(units[i+1])))
-				i++
-				continue
-			}
-			fmt.Fprintf(&b, `\u%04x`, u)
-			continue
-		}
-		b.WriteRune(rune(u))
-	}
-	b.WriteByte('"')
-	return b.String()
+	return prim.EscapeJSONString(units)
 }
 
 // JSONParse implements JSON.parse. Object key order and lone surrogate escape
 // sequences are preserved.
 func JSONParse(text string) Value {
-	p := &jsonParser{src: text}
-	p.ws()
+	p := &jsonParser{JSONScanner: &prim.JSONScanner{Src: text, OnSyntaxError: jsonSyntaxError}}
+	p.WS()
 	v := p.value()
-	p.ws()
-	if p.pos != len(p.src) {
-		p.syntax("unexpected trailing characters")
+	p.WS()
+	if p.Pos != len(p.Src) {
+		p.Syntax("unexpected trailing characters")
 	}
 	return v
 }
@@ -631,12 +590,12 @@ func cloneJSONNumber(v Value, delta float64, state *jsonState) (Value, bool) {
 // JSONParseNumberReviver applies a statically detected numeric-increment
 // reviver while parsing, without invoking a JS callback for every property.
 func JSONParseNumberReviver(text Value, delta float64) Value {
-	p := &jsonParser{src: text.GoString(), numberDelta: delta}
-	p.ws()
+	p := &jsonParser{JSONScanner: &prim.JSONScanner{Src: text.GoString(), OnSyntaxError: jsonSyntaxError}, numberDelta: delta}
+	p.WS()
 	value := p.value()
-	p.ws()
-	if p.pos != len(p.src) {
-		p.syntax("unexpected trailing characters")
+	p.WS()
+	if p.Pos != len(p.Src) {
+		p.Syntax("unexpected trailing characters")
 	}
 	return value
 }
@@ -744,263 +703,104 @@ func internalizeJSONProperty(holder Value, key string, reviver Value) Value {
 	return replacement
 }
 
+// jsonParser builds tsgo Values from the Value-free prim.JSONScanner grammar
+// (D6 / c19). Scanning (whitespace, strings, numbers, hex escapes) lives in
+// runtime/prim; this type only adds Value construction and the numeric-reviver
+// delta. Syntax errors are raised by the jsonSyntaxError callback (byte-identical
+// to the previous inline syntax() throw).
 type jsonParser struct {
-	src         string
-	pos         int
+	*prim.JSONScanner
 	numberDelta float64
 }
 
-func (p *jsonParser) syntax(what string) {
-	Throw(SyntaxError(fmt.Sprintf("Unexpected token in JSON at position %d (%s)", p.pos, what)))
-}
-
-func (p *jsonParser) ws() {
-	for p.pos < len(p.src) {
-		switch p.src[p.pos] {
-		case ' ', '\t', '\n', '\r':
-			p.pos++
-		default:
-			return
-		}
-	}
-}
-
-func (p *jsonParser) peek() byte {
-	if p.pos >= len(p.src) {
-		return 0
-	}
-	return p.src[p.pos]
-}
-
-func (p *jsonParser) expect(c byte) {
-	if p.peek() != c {
-		p.syntax("expected " + string(c))
-	}
-	p.pos++
+// jsonSyntaxError is the JSONScanner.OnSyntaxError callback: it raises the same
+// SyntaxError the parser threw inline before the scanner extraction.
+func jsonSyntaxError(what string, pos int) {
+	Throw(SyntaxError(fmt.Sprintf("Unexpected token in JSON at position %d (%s)", pos, what)))
 }
 
 func (p *jsonParser) value() Value {
-	p.ws()
-	switch p.peek() {
+	p.WS()
+	switch p.Peek() {
 	case '{':
 		return p.object()
 	case '[':
 		return p.array()
 	case '"':
-		return StringFromUTF16(p.string())
+		return StringFromUTF16(p.ScanString())
 	case 't':
-		p.literal("true")
+		p.Literal("true")
 		return Bool(true)
 	case 'f':
-		p.literal("false")
+		p.Literal("false")
 		return Bool(false)
 	case 'n':
-		p.literal("null")
+		p.Literal("null")
 		return Null
 	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
 		return p.number()
 	default:
-		p.syntax("unexpected token")
+		p.Syntax("unexpected token")
 		return Undefined
 	}
 }
 
-func (p *jsonParser) literal(word string) {
-	if strings.HasPrefix(p.src[p.pos:], word) {
-		p.pos += len(word)
-		return
-	}
-	p.syntax("invalid literal")
-}
-
 func (p *jsonParser) object() Value {
-	p.expect('{')
+	p.Expect('{')
 	o := NewObject()
-	p.ws()
-	if p.peek() == '}' {
-		p.pos++
+	p.WS()
+	if p.Peek() == '}' {
+		p.Pos++
 		return o
 	}
 	for {
-		p.ws()
-		if p.peek() != '"' {
-			p.syntax("object key must be a string")
+		p.WS()
+		if p.Peek() != '"' {
+			p.Syntax("object key must be a string")
 		}
-		key := utf16ToGo(p.string())
-		p.ws()
-		p.expect(':')
+		key := utf16ToGo(p.ScanString())
+		p.WS()
+		p.Expect(':')
 		value := p.value()
 		setProp(&o.Object().props, key, value)
-		p.ws()
-		switch p.peek() {
+		p.WS()
+		switch p.Peek() {
 		case '}':
-			p.pos++
+			p.Pos++
 			return o
 		case ',':
-			p.pos++
+			p.Pos++
 		default:
-			p.syntax("expected , or }")
+			p.Syntax("expected , or }")
 		}
 	}
 }
 
 func (p *jsonParser) array() Value {
-	p.expect('[')
+	p.Expect('[')
 	a := newArray()
-	p.ws()
-	if p.peek() == ']' {
-		p.pos++
+	p.WS()
+	if p.Peek() == ']' {
+		p.Pos++
 		return ArrayValue(a)
 	}
 	for {
 		a.Push(p.value())
-		p.ws()
-		switch p.peek() {
+		p.WS()
+		switch p.Peek() {
 		case ']':
-			p.pos++
+			p.Pos++
 			return ArrayValue(a)
 		case ',':
-			p.pos++
+			p.Pos++
 		default:
-			p.syntax("expected , or ]")
+			p.Syntax("expected , or ]")
 		}
 	}
-}
-
-func (p *jsonParser) string() []uint16 {
-	p.expect('"')
-	units := make([]uint16, 0, 16)
-	for p.pos < len(p.src) {
-		c := p.src[p.pos]
-		switch {
-		case c == '"':
-			p.pos++
-			return units
-		case c == '\\':
-			p.pos++
-			if p.pos >= len(p.src) {
-				p.syntax("unterminated escape")
-			}
-			esc := p.src[p.pos]
-			p.pos++
-			switch esc {
-			case '"', '\\', '/':
-				units = append(units, uint16(esc))
-			case 'b':
-				units = append(units, '\b')
-			case 'f':
-				units = append(units, '\f')
-			case 'n':
-				units = append(units, '\n')
-			case 'r':
-				units = append(units, '\r')
-			case 't':
-				units = append(units, '\t')
-			case 'u':
-				first := p.hex4()
-				if first >= 0xd800 && first <= 0xdbff && strings.HasPrefix(p.src[p.pos:], `\u`) {
-					save := p.pos
-					p.pos += 2
-					second := p.hex4()
-					if second >= 0xdc00 && second <= 0xdfff {
-						units = append(units, first, second)
-					} else {
-						p.pos = save
-						units = append(units, first)
-					}
-				} else {
-					units = append(units, first)
-				}
-			default:
-				p.syntax("invalid escape")
-			}
-		case c < 0x20:
-			p.syntax("unescaped control character")
-		default:
-			if surrogate, size, ok := wtf8SurrogateAt(p.src, p.pos); ok {
-				units = append(units, surrogate)
-				p.pos += size
-				continue
-			}
-			r, size := utf8.DecodeRuneInString(p.src[p.pos:])
-			if r == utf8.RuneError && size == 1 {
-				units = append(units, uint16(utf8.RuneError))
-				p.pos++
-				continue
-			}
-			if r <= 0xffff {
-				units = append(units, uint16(r))
-			} else {
-				r -= 0x10000
-				units = append(units, 0xd800+uint16(r>>10), 0xdc00+uint16(r&0x3ff))
-			}
-			p.pos += size
-		}
-	}
-	p.syntax("unterminated string")
-	return units
-}
-
-func (p *jsonParser) hex4() uint16 {
-	if p.pos+4 > len(p.src) {
-		p.syntax("short unicode escape")
-	}
-	var value uint16
-	for i := 0; i < 4; i++ {
-		d := digitValue(p.src[p.pos+i])
-		if d < 0 || d > 15 {
-			p.syntax("invalid unicode escape")
-		}
-		value = value*16 + uint16(d)
-	}
-	p.pos += 4
-	return value
 }
 
 func (p *jsonParser) number() Value {
-	start := p.pos
-	if p.peek() == '-' {
-		p.pos++
-	}
-	switch p.peek() {
-	case '0':
-		p.pos++
-	case '1', '2', '3', '4', '5', '6', '7', '8', '9':
-		for p.peek() >= '0' && p.peek() <= '9' {
-			p.pos++
-		}
-	default:
-		p.syntax("invalid number")
-	}
-	if p.peek() == '.' {
-		p.pos++
-		if p.peek() < '0' || p.peek() > '9' {
-			p.syntax("invalid fraction")
-		}
-		for p.peek() >= '0' && p.peek() <= '9' {
-			p.pos++
-		}
-	}
-	if p.peek() == 'e' || p.peek() == 'E' {
-		p.pos++
-		if p.peek() == '+' || p.peek() == '-' {
-			p.pos++
-		}
-		if p.peek() < '0' || p.peek() > '9' {
-			p.syntax("invalid exponent")
-		}
-		for p.peek() >= '0' && p.peek() <= '9' {
-			p.pos++
-		}
-	}
-	text := p.src[start:p.pos]
-	n, err := strconv.ParseFloat(text, 64)
-	if err != nil {
-		ne, ok := err.(*strconv.NumError)
-		if !ok || ne.Err != strconv.ErrRange {
-			p.syntax("invalid number")
-		}
-	}
+	n := p.ScanNumber()
 	if math.IsNaN(n) || math.IsInf(n, 0) {
 		return Null
 	}

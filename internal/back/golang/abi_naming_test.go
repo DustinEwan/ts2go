@@ -75,6 +75,71 @@ func TestEmitLibraryABIShape(t *testing.T) {
 	}
 }
 
+func TestEmitLibraryTypedWrapperOpaqueValue(t *testing.T) {
+	// D4 (c17): the typed wrapper ABI extends beyond scalars to the opaque value
+	// types `any`/`unknown`, which map losslessly to tsgo.Value. The mapping must
+	// be identity: no scalar coercion may be introduced (that would make the
+	// losslessness claim false).
+	p := &hir.Program{
+		Files: []*hir.File{{
+			Path: "index.ts",
+			Statements: []*hir.Stmt{
+				{
+					Kind: hir.StmtFunction,
+					Decl: &hir.Decl{
+						Kind:     hir.DeclFunction,
+						Name:     "passthrough",
+						Symbol:   "s1",
+						Type:     "any",
+						Exported: true,
+						Params:   []*hir.Param{{Name: "value", Symbol: "p1", Type: "any"}},
+					},
+				},
+				{
+					Kind: hir.StmtFunction,
+					Decl: &hir.Decl{
+						Kind:     hir.DeclFunction,
+						Name:     "identity",
+						Symbol:   "s2",
+						Type:     "unknown",
+						Exported: true,
+						Params:   []*hir.Param{{Name: "value", Symbol: "p2", Type: "unknown"}},
+					},
+				},
+			},
+		}},
+	}
+	program := &mir.Program{
+		HIR:         p,
+		Library:     true,
+		Package:     "generated",
+		HostImport:  "example.com/app/hostcalls",
+		HostPackage: "hostcalls",
+		HostABI:     "example/v1",
+		SourceHash:  "abc123",
+	}
+	generated, _, err := EmitWithMap(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(generated)
+	for _, want := range []string{
+		"func PassthroughTyped(arg0 tsgo.Value) tsgo.Value",
+		"func IdentityTyped(arg0 tsgo.Value) tsgo.Value",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("generated Go missing %q:\n%s", want, text)
+		}
+	}
+	// Losslessness: the opaque-value mapping is identity, so no scalar coercion
+	// may appear anywhere in the generated library for an any/unknown-only program.
+	for _, coerce := range []string{".ToNumber()", ".GoString()", ".ToBoolean()", "tsgo.Number(", "tsgo.String(", "tsgo.Bool("} {
+		if strings.Contains(text, coerce) {
+			t.Errorf("opaque-value mapping must be identity but found coercion %q:\n%s", coerce, text)
+		}
+	}
+}
+
 func TestABIHashIsStable(t *testing.T) {
 	if ABIHash("example/v1") != ABIHash("example/v1") {
 		t.Fatal("ABI hash is not stable")

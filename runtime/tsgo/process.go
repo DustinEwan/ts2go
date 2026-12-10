@@ -59,10 +59,10 @@ func processExecPath() Value {
 // Process is the ambient process global. env is captured once at package
 // initialization, matching the snapshot semantics packages rely on.
 var Process = namespaceValue(map[string]Value{
-	"env":       processEnvValue(),
-	"platform":  String(processPlatformName()),
-	"cwd":       Native(func(args ...Value) Value { wd, _ := os.Getwd(); return String(wd) }),
-	"exit":      Native(func(args ...Value) Value {
+	"env":      processEnvValue(),
+	"platform": String(processPlatformName()),
+	"cwd":      Native(func(args ...Value) Value { wd, _ := os.Getwd(); return String(wd) }),
+	"exit": Native(func(args ...Value) Value {
 		code := 0
 		if len(args) > 0 && !args[0].IsUndefined() {
 			code = int(args[0].ToNumber())
@@ -70,8 +70,8 @@ var Process = namespaceValue(map[string]Value{
 		os.Exit(code)
 		return Undefined
 	}),
-	"argv":      processArgvValue(),
-	"pid":       Number(float64(os.Getpid())),
-	"version":   String("v22.0.0-ts2go"),
-	"execPath":  processExecPath(),
+	"argv":     processArgvValue(),
+	"pid":      Number(float64(os.Getpid())),
+	"version":  String("v22.0.0-ts2go"),
+	"execPath": processExecPath(),
 })

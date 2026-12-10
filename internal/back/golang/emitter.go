@@ -14,9 +14,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DustinEwan/ts2go/internal/builtins"
 	"github.com/DustinEwan/ts2go/internal/diag"
 	"github.com/DustinEwan/ts2go/internal/hir"
 	"github.com/DustinEwan/ts2go/internal/mir"
+	"github.com/DustinEwan/ts2go/internal/shape"
 	"github.com/DustinEwan/ts2go/internal/source"
 )
 
@@ -128,6 +130,16 @@ type emitter struct {
 	inFunc  bool
 	inInit  bool
 	inEntry bool
+	// profile is the lowering profile this emission runs under (mirrored from
+	// p.Profile). D slices branch on it; Phase B keeps both profiles identical.
+	profile mir.Profile
+
+	// goroutineAsync records that at least one async body was emitted through
+	// the ProfileStatic goroutine path. Such a program needs the goroutine
+	// boundary in main() even when it has no top-level await: a fire-and-forget
+	// async call from a synchronous entry would otherwise return its promise
+	// and exit before the body goroutine ever finished.
+	goroutineAsync bool
 
 	tmp        int
 	labels     map[string]int
@@ -146,12 +158,13 @@ type emitter struct {
 	// control. An outer try's control only exists to catch break/continue that
 	// ESCAPE the try; a break/continue inside a loop can never escape the loop,
 	// so the loop label wins. See emitBreak/emitContinue.
-	loopControl  *syncControl
-	spans        map[string]source.Span
+	loopControl *syncControl
+	spans       map[string]source.Span
 
 	numericFuncs   map[string]bool
 	numericSymbols map[string]bool
 	arraySymbols   map[string]bool
+	stringSymbols  map[string]bool
 	numericMethods map[string]bool
 	propertySlots  map[string]int
 	methodFuncs    map[string]string
@@ -196,13 +209,15 @@ func EmitWithMap(p *mir.Program) ([]byte, map[string]source.Span, error) {
 	if p.Library && p.HostImport != "" {
 		hostAlias = HostImportAlias(p.HostPackage)
 	}
+	shapes := shape.Compute(p.HIR)
 	e := &emitter{
 		p:              p,
+		profile:        p.Profile,
 		hostAlias:      hostAlias,
 		labels:         make(map[string]int),
 		labelNames:     make(map[int]string),
 		spans:          make(map[string]source.Span),
-		numericFuncs:   detectNumericFunctions(p.HIR),
+		numericFuncs:   shape.DetectNumericFunctions(p.HIR),
 		hoistedFuncs:   make(map[*hir.Expr]string),
 		hoistedNumeric: make(map[*hir.Expr]bool),
 		stringifyVars:  make(map[string]*hir.Expr),
@@ -215,11 +230,14 @@ func EmitWithMap(p *mir.Program) ([]byte, map[string]source.Span, error) {
 		exportNames:    make(map[string]string),
 		wrapperSuffix:  make(map[string]int),
 	}
-	e.numericSymbols = detectNumericSymbols(p.HIR)
-	e.arraySymbols = detectArraySymbols(p.HIR)
-	e.numericMethods = detectNumericMethods(p.HIR)
-	e.propertySlots = detectPropertySlots(p.HIR)
-	e.methodFuncs = detectMethodFunctions(e, p.HIR)
+	e.numericSymbols = shapes.Numeric
+	e.arraySymbols = shapes.Array
+	e.stringSymbols = shapes.String
+	e.numericMethods = shape.DetectNumericMethods(p.HIR)
+	e.propertySlots = shape.DetectPropertySlots(p.HIR)
+	e.methodFuncs = shape.DetectMethodFunctions(p.HIR, func(class *hir.Decl, member string) string {
+		return e.methodValueName(class, member)
+	})
 	pkg := "main"
 	if p.Library {
 		pkg = p.Package
@@ -439,8 +457,9 @@ const (
 	ScalarValue   ScalarKind = "value"
 )
 
-// ScalarShape maps a TypeScript type string to a supported scalar Go ABI type.
-// It accepts union-free primitive types and `Promise<T>` for async exports.
+// ScalarShape maps a TypeScript type string to a supported Go ABI type. It
+// accepts union-free primitive types, the opaque value types `any`/`unknown`
+// (which map losslessly to tsgo.Value), and `Promise<T>` for async exports.
 func ScalarShape(tsType string) (ScalarKind, bool) {
 	t := strings.TrimSpace(tsType)
 	if strings.HasPrefix(t, "Promise<") && strings.HasSuffix(t, ">") {
@@ -455,6 +474,12 @@ func ScalarShape(tsType string) (ScalarKind, bool) {
 		return ScalarBoolean, true
 	case "void", "undefined", "null":
 		return ScalarVoid, true
+	case "any", "unknown":
+		// Opaque value types map losslessly to the runtime's native tsgo.Value:
+		// the typed wrapper passes them through unchanged (identity in both
+		// directions), so no information is lost. Admissibility rule recorded in
+		// docs/contract.md (typed-wrapper ABI).
+		return ScalarValue, true
 	}
 	return "", false
 }
@@ -532,9 +557,10 @@ func (e *emitter) reservedExport(name string) bool {
 	return false
 }
 
-// typedSignature reports a scalar specialization for an exported function:
-// every parameter and the return type must be a supported scalar, and no
-// parameter may be rest, optional, or initialized.
+// typedSignature reports a typed specialization for an exported function:
+// every parameter and the return type must map to a supported Go ABI type
+// (scalar or opaque tsgo.Value), and no parameter may be rest, optional, or
+// initialized.
 func typedSignature(d *hir.Decl) ([]ScalarKind, ScalarKind, bool) {
 	kinds := make([]ScalarKind, 0, len(d.Params))
 	for _, p := range d.Params {
@@ -560,8 +586,9 @@ func typedSignature(d *hir.Decl) ([]ScalarKind, ScalarKind, bool) {
 
 // emitLibraryWrappers emits exported Go functions for TypeScript exports so a
 // consuming Go package can call generated entry points directly. The stable
-// variadic tsgo.Value wrapper is always present; exports whose TS signature is
-// a supported scalar shape also receive a typed, stable-suffixed wrapper.
+// variadic tsgo.Value wrapper is always present; exports whose TS signature
+// maps to a supported Go ABI type (scalar or opaque value) also receive a
+// typed, stable-suffixed wrapper.
 func (e *emitter) emitLibraryWrappers() {
 	exports := e.p.HIR.ExportedFunctions()
 	// Reserve all names first so collisions are resolved deterministically,
@@ -621,7 +648,7 @@ func (e *emitter) emitTypedWrapper(d *hir.Decl, base string, params []ScalarKind
 		}
 		resultText = " " + returnType
 	}
-	e.line("// %s is the typed scalar specialization of %s.", name, base)
+	e.line("// %s is the typed specialization of %s.", name, base)
 	e.line("func %s(%s)%s {", name, paramsText, resultText)
 	e.indent++
 	if returnType != "" {
@@ -811,6 +838,10 @@ func (e *emitter) emitFunctionDeclaration(d *hir.Decl, nested bool) {
 // emitAsyncFunctionBody wraps an async body in a promise and emits its
 // statements in continuation-passing form.
 func (e *emitter) emitAsyncFunctionBody(body *hir.Block) {
+	if e.profile == mir.ProfileStatic {
+		e.emitAsyncGoroutineBody(body)
+		return
+	}
 	g := newAsyncGen(e, false)
 	e.line("return tsgo.AsyncStart(func(%s, %s func(tsgo.Value)) tsgo.Value {", g.resolve, g.reject)
 	e.indent++
@@ -821,10 +852,44 @@ func (e *emitter) emitAsyncFunctionBody(body *hir.Block) {
 	e.line("})")
 }
 
+// emitAsyncGoroutineBody emits an async body for the ProfileStatic path: the
+// body becomes a plain Go closure with NATIVE locals that the runtime runs on
+// its own goroutine (runtime/tsgo/goroutine_async.go), and the promise it
+// settles stays a boxed tsgo.Value so .then / Promise.all / PromiseReject keep
+// working unchanged.
+//
+// Every `await` lowers to tsgo.AwaitG, a blocking call that registers a
+// microtask reaction and then receives the settled value. Blocking is safe here
+// precisely because the body owns a goroutine: the program boundary keeps
+// draining the microtask queue that fires the reaction.
+func (e *emitter) emitAsyncGoroutineBody(body *hir.Block) {
+	e.goroutineAsync = true
+	e.line("return tsgo.AsyncBodyG(func() tsgo.Value {")
+	e.indent++
+	e.inFunc = true
+	e.control = nil
+	e.breakLabel, e.contLabel = "", ""
+	e.emitBlock(body)
+	e.inFunc = false
+	e.line("return tsgo.Undefined")
+	e.indent--
+	e.line("})")
+}
+
 func (e *emitter) arrayInitExpr(n *hir.Expr) string {
 	if n != nil && n.Kind == hir.ExprCall && n.Callee != nil && n.Callee.Kind == hir.ExprMember &&
 		n.Callee.Name == "split" && len(n.Args) > 0 && n.Callee.Object != nil {
 		return fmt.Sprintf("tsgo.StringSplitCharsRaw(%s, %s)", e.expr(n.Callee.Object), e.expr(n.Args[0]))
+	}
+	if n != nil && n.Kind == hir.ExprArray {
+		if len(n.Elements) == 0 {
+			return "tsgo.NewArrayValue()"
+		}
+		args := make([]string, 0, len(n.Elements))
+		for _, item := range n.Elements {
+			args = append(args, e.expr(item))
+		}
+		return "tsgo.NewArrayRaw(" + strings.Join(args, ", ") + ")"
 	}
 	return "tsgo.NewArrayValue()"
 }
@@ -1018,6 +1083,10 @@ func (e *emitter) emitInitializers() {
 func (e *emitter) emitMain() {
 	e.line("func main() {")
 	e.indent++
+	if e.profile == mir.ProfileStatic && (e.p.AsyncEntry || e.goroutineAsync) {
+		e.emitMainGoroutine()
+		return
+	}
 	if e.p.AsyncEntry {
 		g := newAsyncGen(e, true)
 		e.line("if code := tsgo.AsyncMain(func(%s, %s func(tsgo.Value)) tsgo.Value {", g.resolve, g.reject)
@@ -1083,6 +1152,39 @@ func (e *emitter) emitMain() {
 
 func (e *emitter) emitHelpers() {
 	e.line("func __ts2go_unused(v tsgo.Value) {}")
+}
+
+// emitMainGoroutine emits the program boundary for the ProfileStatic path: the
+// whole program body runs on one goroutine while tsgo.AsyncMainG drains the
+// microtask queue that its awaits register reactions on. The drain terminates
+// once that goroutine (and every body it spawned) has finished and the queue is
+// empty, so timers still get their turn afterwards exactly as in the legacy
+// entry.
+func (e *emitter) emitMainGoroutine() {
+	e.line("if code := tsgo.AsyncMainG(func() tsgo.Value {")
+	e.indent++
+	e.inEntry = true
+	for _, f := range e.p.HIR.Files {
+		for _, stmt := range f.Statements {
+			// e.statement covers every statement shape (including the variable
+			// declarations emitInitializers deliberately skips for an async
+			// entry) and, unlike the legacy entry, needs no continuation walk.
+			e.statement(stmt)
+		}
+	}
+	e.inEntry = false
+	e.line("return tsgo.Undefined")
+	e.indent--
+	e.line("}); code != 0 {")
+	e.indent++
+	e.line("os.Exit(code)")
+	e.indent--
+	e.line("}")
+	e.line("tsgo.DrainTimerTurns(-1)")
+	e.line("tsgo.RunMicrotasks()")
+	e.indent--
+	e.line("}")
+	e.line("")
 }
 
 func (e *emitter) emitBlock(b *hir.Block) {
@@ -1269,7 +1371,7 @@ func (e *emitter) statement(s *hir.Stmt) {
 	case hir.StmtFor:
 		restoreHoists := e.hoistLoopFunctions(s)
 		fast := s.Condition != nil && e.numericSafe(s.Condition) &&
-			s.Update != nil && numericSafeExpr(s.Update, nil, e.numericSymbols)
+			s.Update != nil && shape.SafeExpr(s.Update, nil, e.numericSymbols)
 		if s.Init != nil {
 			switch s.Init.Kind {
 			case hir.StmtVariable:
@@ -1362,7 +1464,7 @@ func (e *emitter) statement(s *hir.Stmt) {
 		e.popActiveLabels(activeSaved)
 		e.breakLabel = oldBreak
 		e.loopControl = oldLoop
-		case hir.StmtTry:
+	case hir.StmtTry:
 		e.emitTry(s)
 	case hir.StmtForOf:
 		e.emitForOf(s)
@@ -1570,7 +1672,14 @@ func (e *emitter) emitForOf(s *hir.Stmt) {
 	e.loopControl = e.control
 	e.line("%s := tsgo.IteratorNext(%s)", result, iterator)
 	e.line("if tsgo.IteratorDone(%s) { break }", result)
-	e.emitForOfBinding(s.ForOfInit, "tsgo.IteratorValue("+result+")")
+	// `for await` awaits every yielded value. Only the goroutine-async profile
+	// can do that inline: AwaitG blocks, and the legacy CPS profile suspends the
+	// whole statement through async.go instead.
+	value := "tsgo.IteratorValue(" + result + ")"
+	if s.Await && e.profile == mir.ProfileStatic {
+		value = "tsgo.AwaitG(" + value + ")"
+	}
+	e.emitForOfBinding(s.ForOfInit, value)
 	e.emitBlock(s.Body)
 	e.breakLabel, e.contLabel = oldBreak, oldCont
 	e.loopControl = oldLoop
@@ -1731,6 +1840,16 @@ func (e *emitter) expr(n *hir.Expr) string {
 		return "tsgo.NewArray(" + strings.Join(args, ", ") + ")"
 	case hir.ExprObject:
 		return e.objectLiteral(n)
+	case hir.ExprAwait:
+		// Only the goroutine-async profile lowers `await` as a blocking
+		// expression. The legacy CPS path rewrites every await into a spill
+		// identifier before e.expr sees it (see async.go asyncValue), so this
+		// case is unreachable there; returning "" keeps that profile's output
+		// byte-identical should the rewrite ever be bypassed.
+		if e.profile != mir.ProfileStatic {
+			return ""
+		}
+		return "tsgo.AwaitG(" + e.expr(n.Operand) + ")"
 	case hir.ExprFunction:
 		if name := e.hoistedFuncs[n]; name != "" {
 			return name
@@ -1889,39 +2008,11 @@ func (e *emitter) genericSpreadCall(n *hir.Expr, callee *hir.Expr) string {
 
 func (e *emitter) identifier(n *hir.Expr) string {
 	name := n.Text
-	switch name {
-	case "undefined":
-		return "tsgo.Undefined"
-	case "TS2GO_TIMERS":
-		return "tsgo.Timers"
-	case "Date":
-		return "tsgo.Date"
-	case "TS2GO_CONFORMANCE":
-		return "tsgo.Conformance"
-	case "TS2GO_CANCELLATION":
-		return "tsgo.Cancellation"
-	case "NaN":
-		return "tsgo.NaN"
-	case "Infinity":
-		return "tsgo.Infinity"
-	case "Boolean":
-		return "tsgo.Boolean"
-	case "Error":
-		return "tsgo.ErrorCtor"
-	case "process":
-		return "tsgo.Process"
-	case "parseInt":
-		return "tsgo.Native(tsgo.GlobalParseInt)"
-	case "parseFloat":
-		return "tsgo.Native(tsgo.GlobalParseFloat)"
-	case "isNaN":
-		return "tsgo.Native(tsgo.GlobalIsNaN)"
-	case "isFinite":
-		return "tsgo.Native(tsgo.GlobalIsFinite)"
-	case "Math":
-		return "tsgo.Math"
-	case "JSON":
-		return "tsgo.JSON"
+	// Ambient global references (constants, namespaces, global function refs)
+	// come from the builtins table (criterion 22); the emitter holds no
+	// global-name knowledge for them.
+	if lower, ok := builtins.GlobalLower(name); ok {
+		return lower
 	}
 	value := e.valueName(n.Symbol, name)
 	if e.numericSymbols[n.Symbol] {
@@ -1974,94 +2065,13 @@ func (e *emitter) member(n *hir.Expr) string {
 		if n.Computed != nil && n.Computed.Kind == hir.ExprString {
 			name = n.Computed.Text
 		}
-		switch n.Object.Text {
-		case "Math":
-			switch name {
-			case "PI":
-				return "tsgo.MathPI"
-			case "E":
-				return "tsgo.MathE"
-			case "LN10":
-				return "tsgo.MathLN10"
-			case "LN2":
-				return "tsgo.MathLN2"
-			case "LOG10E":
-				return "tsgo.MathLOG10E"
-			case "LOG2E":
-				return "tsgo.MathLOG2E"
-			case "SQRT1_2":
-				return "tsgo.MathSQRT1_2"
-			case "SQRT2":
-				return "tsgo.MathSQRT2"
-			case "abs", "ceil", "exp", "floor", "log", "max", "min", "pow", "random", "round", "sqrt":
-				return "tsgo.Native(tsgo.Math" + capitalize(name) + ")"
-			}
-		case "JSON":
-			switch name {
-			case "parse":
-				return "tsgo.Native(tsgo.JSONParseValueFunc)"
-			case "stringify":
-				return "tsgo.Native(tsgo.JSONStringifyFunc)"
-			}
-		case "Array":
-			if name == "isArray" {
-				return "tsgo.Native(tsgo.ArrayIsArrayFunc)"
-			}
-		case "Promise":
-			switch name {
-			case "resolve":
-				return "tsgo.Native(tsgo.PromiseResolveFunc)"
-			case "reject":
-				return "tsgo.Native(tsgo.PromiseRejectFunc)"
-			}
-		case "console":
-			switch name {
-			case "log":
-				return "tsgo.Native(tsgo.Print)"
-			case "error":
-				return "tsgo.Native(tsgo.ConsoleError)"
-			case "warn":
-				return "tsgo.Native(tsgo.ConsoleWarn)"
-			case "info":
-				return "tsgo.Native(tsgo.ConsoleInfo)"
-			}
-		case "String":
-			switch name {
-			case "fromCharCode":
-				return "tsgo.Native(tsgo.StringFromCharCode)"
-			case "raw":
-				return "tsgo.Native(tsgo.StringRaw)"
-			}
-		case "Number":
-			switch name {
-			case "MAX_SAFE_INTEGER":
-				return "tsgo.Number(9007199254740991)"
-			case "MIN_SAFE_INTEGER":
-				return "tsgo.Number(-9007199254740991)"
-			case "POSITIVE_INFINITY":
-				return "tsgo.Infinity"
-			case "NEGATIVE_INFINITY":
-				return "tsgo.NegativeInfinity"
-			case "NaN":
-				return "tsgo.NaN"
-			case "EPSILON":
-				return "tsgo.NumberEpsilon"
-			case "MAX_VALUE":
-				return "tsgo.NumberMaxValue"
-			case "MIN_VALUE":
-				return "tsgo.NumberMinValue"
-			}
-		case "Object":
-			switch name {
-			case "fromEntries":
-				return "tsgo.Native(tsgo.ObjectFromEntries)"
-			case "entries":
-				return "tsgo.Native(tsgo.ObjectEntries)"
-			case "keys":
-				return "tsgo.Native(tsgo.ObjectKeys)"
-			case "values":
-				return "tsgo.Native(tsgo.ObjectValues)"
-			}
+		// Shape-independent namespace reads (constants + method function values)
+		// come from the builtins table (criterion 22). MemberLower is
+		// namespace-agnostic, so the emitter holds no global-name knowledge for
+		// member reads — every namespace is consulted uniformly and anything not
+		// in the table falls through to the dynamic tsgo.Get below.
+		if lower, ok := builtins.MemberLower(n.Object.Text, name); ok {
+			return lower
 		}
 	}
 	return fmt.Sprintf("tsgo.Get(%s, %s)", obj, key)
@@ -2285,7 +2295,7 @@ func safeNumericCallback(n *hir.Expr) bool {
 	}
 	scope := make(map[string]bool)
 	scope[n.Params[0].Symbol] = true
-	return numericSafeBlock(n.Body, nil, scope)
+	return shape.SafeBlock(n.Body, nil, scope)
 }
 
 func (e *emitter) chain2Parts(n *hir.Expr) (*hir.Expr, *hir.Expr, *hir.Expr, bool) {
@@ -2308,6 +2318,83 @@ func (e *emitter) chain2Parts(n *hir.Expr) (*hir.Expr, *hir.Expr, *hir.Expr, boo
 		return nil, nil, nil, false
 	}
 	return resolve.Args[0], inner.Args[0], n.Args[0], true
+}
+
+// stringKernelNames maps String.prototype methods that have a static string
+// kernel (runtime/tsgo/stringkernel.go) to the kernel function name. When the
+// receiver of a method call has a static string shape, the emitter lowers the
+// call directly to the kernel instead of a dynamic tsgo.CallMethod dispatch.
+// Methods handled by the bespoke fast paths below (replace/padStart/split/
+// charCodeAt) or by dedicated pre-existing kernels are intentionally absent;
+// they keep their existing lowering.
+var stringKernelNames = map[string]string{
+	"at":                "StringAt",
+	"charAt":            "StringCharAt",
+	"codePointAt":       "StringCodePointAt",
+	"slice":             "StringSlice",
+	"substring":         "StringSubstring",
+	"substr":            "StringSubstr",
+	"indexOf":           "StringIndexOf",
+	"lastIndexOf":       "StringLastIndexOf",
+	"includes":          "StringIncludes",
+	"startsWith":        "StringStartsWith",
+	"endsWith":          "StringEndsWith",
+	"toUpperCase":       "StringToUpper",
+	"toLocaleUpperCase": "StringToUpper",
+	"toLowerCase":       "StringToLower",
+	"toLocaleLowerCase": "StringToLower",
+	"trim":              "StringTrim",
+	"trimStart":         "StringTrimStart",
+	"trimEnd":           "StringTrimEnd",
+	"repeat":            "StringRepeat",
+	"concat":            "StringConcat",
+	"padEnd":            "StringPadEnd",
+	"localeCompare":     "StringLocaleCompare",
+}
+
+// arrayKernelNames maps Array.prototype methods that have a static array
+// lowering target (P4). When the receiver has a static array shape (an
+// arraySymbol), the emitter calls the matching runtime/tsgo array kernel
+// directly instead of the dynamic tsgo.CallMethod dispatch through arrayMethod.
+// Per the C3 audit the kernels fail closed on a non-array receiver (a shape
+// invariant violation) and raise the dynamic ABI's exact TypeError/RangeError
+// payloads in kernel for callback/error paths, so no CallMethod retry happens.
+// Read-only methods (at/slice/indexOf/...) and the callback methods
+// (forEach/map/filter) are lowered; mutating methods (push/splice/fill/...)
+// remain on the dynamic path until the Go-slice representation lands.
+var arrayKernelNames = map[string]string{
+	"at":            "ArrayAt",
+	"slice":         "ArraySlice",
+	"indexOf":       "ArrayIndexOf",
+	"lastIndexOf":   "ArrayLastIndexOf",
+	"includes":      "ArrayIncludes",
+	"forEach":       "ArrayForEach",
+	"map":           "ArrayMap",
+	"filter":        "ArrayFilter",
+	"reduce":        "ArrayReduce",
+	"reduceRight":   "ArrayReduceRight",
+	"findLast":      "ArrayFindLast",
+	"findLastIndex": "ArrayFindLastIndex",
+	"splice":        "ArraySplice",
+	"copyWithin":    "ArrayCopyWithin",
+	"sort":          "ArraySort",
+	"fill":          "ArrayFill",
+	"flat":          "ArrayFlat",
+	"flatMap":       "ArrayFlatMap",
+}
+
+// kernelFailClosedBespoke lists the FallbackFailClosed members whose static
+// kernel lowering is emitted through a bespoke case in call() rather than the
+// stringKernelNames/arrayKernelNames maps (split/replace/padStart/charCodeAt).
+// The fail-closed precondition guard below treats a member as kernel-lowered
+// when it appears in either the kernel maps or this set, so a FallbackFailClosed
+// member is never silently retried through the dynamic CallMethod ABI at a
+// shape-proven site (criterion C4).
+var kernelFailClosedBespoke = map[string]bool{
+	"split":      true,
+	"replace":    true,
+	"padStart":   true,
+	"charCodeAt": true,
 }
 
 func (e *emitter) call(n *hir.Expr) string {
@@ -2370,6 +2457,39 @@ func (e *emitter) call(n *hir.Expr) string {
 		return fmt.Sprintf("tsgo.PromiseChain2Num(%s, %s, %s)", e.numExpr(input), cb1, cb2)
 	}
 	if callee.Kind == hir.ExprMember && callee.Object != nil {
+		// Static string lowering (P3): a method call on a statically-string
+		// receiver dispatches straight to its runtime/prim-backed kernel instead
+		// of the dynamic tsgo.CallMethod ABI. The shape proof makes a non-string
+		// receiver an invariant violation, so the kernel fails closed on one
+		// (C3); edge-case error paths raise the dynamic dispatch's exact
+		// payloads in kernel.
+		if shape.IsStaticStringReceiver(callee.Object) || (callee.Object.Kind == hir.ExprIdentifier && e.stringSymbols[callee.Object.Symbol]) {
+			if kernel, ok := stringKernelNames[callee.Name]; ok {
+				return fmt.Sprintf("tsgo.%s(%s%s)", kernel, e.expr(callee.Object), callArgs)
+			}
+			// C4 fail-closed precondition: a FallbackFailClosed member must be
+			// kernel-lowered at a shape-proven site. Reaching the dynamic
+			// CallMethod fallback would silently retry the dynamic ABI, so fail
+			// the compilation instead of emitting it.
+			if entry, ok := builtins.LookupMethod(callee.Name, builtins.ReceiverString); ok && entry.Fallback == builtins.FallbackFailClosed && !kernelFailClosedBespoke[callee.Name] {
+				panic(fmt.Sprintf("emitter: string member %q is FallbackFailClosed but has no static kernel lowering", callee.Name))
+			}
+		}
+		// Static array lowering (P4): a method call on a statically-array
+		// receiver dispatches straight to its array kernel instead of the
+		// dynamic tsgo.CallMethod ABI. The shape proof makes a non-array
+		// receiver an invariant violation, so the kernel fails closed on one
+		// (C3); callback/error paths raise the dynamic dispatch's exact
+		// payloads in kernel.
+		if callee.Object.Kind == hir.ExprIdentifier && e.arraySymbols[callee.Object.Symbol] {
+			if kernel, ok := arrayKernelNames[callee.Name]; ok {
+				return fmt.Sprintf("tsgo.%s(%s%s)", kernel, e.expr(callee.Object), callArgs)
+			}
+			// C4 fail-closed precondition (see the string block above).
+			if entry, ok := builtins.LookupMethod(callee.Name, builtins.ReceiverArray); ok && entry.Fallback == builtins.FallbackFailClosed && !kernelFailClosedBespoke[callee.Name] {
+				panic(fmt.Sprintf("emitter: array member %q is FallbackFailClosed but has no static kernel lowering", callee.Name))
+			}
+		}
 		obj := e.expr(callee.Object)
 		switch callee.Name {
 		case "replace":
@@ -2388,6 +2508,49 @@ func (e *emitter) call(n *hir.Expr) string {
 			if len(args) == 1 {
 				return fmt.Sprintf("tsgo.Number(tsgo.StringCharCodeAt(%s, %s))", obj, e.numExpr(n.Args[0]))
 			}
+		case "map":
+			// Array.prototype.map on a receiver that is not a named statically-array
+			// symbol (e.g. an inline split result) still lowers to the ArrayMap
+			// kernel; the receiver is an array by construction, and per the C3 audit
+			// the kernel fails closed on a non-array receiver rather than retrying
+			// CallMethod. (criterion 14/17)
+			return fmt.Sprintf("tsgo.ArrayMap(%s%s)", obj, callArgs)
+		case "reduce":
+			// Array.prototype.reduce with a callback lowers to the ArrayReduce
+			// kernel even when the receiver is a fresh literal / slice result; the
+			// receiver is an array by construction, and the kernel fails closed on a
+			// non-array receiver (C3). (criterion 17)
+			if len(args) >= 1 && n.Args[0].Kind == hir.ExprFunction {
+				return fmt.Sprintf("tsgo.ArrayReduce(%s%s)", obj, callArgs)
+			}
+		case "reduceRight":
+			// Array.prototype.reduceRight with a callback lowers to the
+			// ArrayReduceRight kernel; the receiver is an array by construction, and
+			// the kernel fails closed on a non-array receiver (C3). (criterion 17)
+			if len(args) >= 1 && n.Args[0].Kind == hir.ExprFunction {
+				return fmt.Sprintf("tsgo.ArrayReduceRight(%s%s)", obj, callArgs)
+			}
+		case "sort":
+			// Array.prototype.sort lowers to the ArraySort kernel even when the
+			// receiver is a fresh literal / slice result; the receiver is an array by
+			// construction, and the kernel fails closed on a non-array receiver
+			// (C3). (criterion 17)
+			return fmt.Sprintf("tsgo.ArraySort(%s%s)", obj, callArgs)
+		case "fill":
+			// Array.prototype.fill lowers to the ArrayFill kernel; the receiver is an
+			// array by construction, and the kernel fails closed on a non-array
+			// receiver (C3). (criterion 17)
+			return fmt.Sprintf("tsgo.ArrayFill(%s%s)", obj, callArgs)
+		case "flat":
+			// Array.prototype.flat lowers to the ArrayFlat kernel; the receiver is an
+			// array by construction, and the kernel fails closed on a non-array
+			// receiver (C3). (criterion 17)
+			return fmt.Sprintf("tsgo.ArrayFlat(%s%s)", obj, callArgs)
+		case "flatMap":
+			// Array.prototype.flatMap lowers to the ArrayFlatMap kernel; the receiver
+			// is an array by construction, and the kernel fails closed on a non-array
+			// receiver (C3). (criterion 17)
+			return fmt.Sprintf("tsgo.ArrayFlatMap(%s%s)", obj, callArgs)
 		case "join":
 			if len(args) == 1 {
 				if callee.Object.Kind == hir.ExprIdentifier && e.arraySymbols[callee.Object.Symbol] {
@@ -2416,11 +2579,14 @@ func (e *emitter) call(n *hir.Expr) string {
 		if callee.Object != nil && callee.Object.Kind == hir.ExprIdentifier {
 			objName = callee.Object.Text
 		}
+		// Table-driven lowering: shape-independent passthroughs (Math.*, the
+		// console printers, Object/String statics, Promise.reject/race, Number
+		// statics) come from the single builtin table (checked above). Shape-dependent
+		// names (JSON.*, Promise.all/resolve, Array.isArray) keep dedicated logic here.
+		if entry, ok := builtins.Lookup(objName, callee.Name); ok && entry.Lower != "" {
+			return entry.Lower + "(" + argList + ")"
+		}
 		switch objName {
-		case "Math":
-			return "tsgo.Math" + capitalize(callee.Name) + "(" + argList + ")"
-		case "Number":
-			return "tsgo.Number" + capitalize(callee.Name) + "(" + argList + ")"
 		case "JSON":
 			switch callee.Name {
 			case "stringify":
@@ -2466,39 +2632,11 @@ func (e *emitter) call(n *hir.Expr) string {
 					return "tsgo.PromiseResolveNum(" + e.numExpr(n.Args[0]) + ")"
 				}
 				return "tsgo.PromiseResolve(" + argList + ")"
-			case "reject":
-				return "tsgo.PromiseReject(" + argList + ")"
-			case "race":
-				return "tsgo.PromiseRace(" + argList + ")"
-			}
-		case "console":
-			switch callee.Name {
-			case "error":
-				return "tsgo.ConsoleError(" + argList + ")"
-			case "warn":
-				return "tsgo.ConsoleWarn(" + argList + ")"
-			case "info":
-				return "tsgo.ConsoleInfo(" + argList + ")"
-			default:
-				return "tsgo.Print(" + argList + ")"
-			}
-		case "String":
-			switch callee.Name {
-			case "fromCharCode":
-				return "tsgo.StringFromCharCode(" + argList + ")"
-			case "raw":
-				return "tsgo.StringRaw(" + argList + ")"
-			}
-		case "Object":
-			switch callee.Name {
-			case "fromEntries":
-				return "tsgo.ObjectFromEntries(" + argList + ")"
-			case "entries":
-				return "tsgo.ObjectEntries(" + argList + ")"
-			case "keys":
-				return "tsgo.ObjectKeys(" + argList + ")"
-			case "values":
-				return "tsgo.ObjectValues(" + argList + ")"
+				// Promise.reject / Promise.race are shape-independent single-argument
+				// passthroughs: the builtins table (builtins.Lookup above) lowers them to
+				// tsgo.PromiseReject / tsgo.PromiseRace, so they never reach this switch.
+				// (Dead `case "reject"`/`case "race"` removed in D7 — the table path is
+				// checked first and emits byte-identical code.)
 			}
 		}
 		if argList == "" {
@@ -2556,32 +2694,17 @@ func (e *emitter) newExpr(n *hir.Expr) string {
 	for _, a := range n.Args {
 		args = append(args, e.expr(a))
 	}
-	// Date is a runtime global, not a local class: `new Date(...)` builds a
-	// Date object through the runtime constructor. This matches identifier(),
-	// which already resolves any "Date" identifier to the tsgo.Date namespace.
-	if n.Callee != nil && n.Callee.Kind == hir.ExprIdentifier && n.Callee.Text == "Date" {
-		return "tsgo.NewDate(" + strings.Join(args, ", ") + ")"
-	}
-	// Map/Set/WeakMap are runtime constructors lowered to tsgo.NewMap etc.
+	// Runtime constructors (Date, Map, Set, WeakMap, Promise, URL, RegExp,
+	// Array) are lowered through the builtins table (criterion 22): the emitter
+	// consults ConstructorLower instead of carrying a bespoke switch, so it holds
+	// no global-name knowledge for these constructors. `new Date(...)` and `new
+	// Map(...)` build runtime objects; `new Array(n)` builds a length-n array of
+	// holes (any other argument list behaves like an array literal, and a generic
+	// type argument is erased). User-defined classes are NOT in the table — their
+	// constructors lower through the <class>__ctor convention below.
 	if n.Callee != nil && n.Callee.Kind == hir.ExprIdentifier {
-		switch n.Callee.Text {
-		case "Map":
-			return "tsgo.NewMap(" + strings.Join(args, ", ") + ")"
-		case "Set":
-			return "tsgo.NewSet(" + strings.Join(args, ", ") + ")"
-		case "WeakMap":
-			return "tsgo.NewWeakMap(" + strings.Join(args, ", ") + ")"
-		case "Promise":
-			return "tsgo.NewPromise(" + strings.Join(args, ", ") + ")"
-		case "URL":
-			return "tsgo.NewURL(" + strings.Join(args, ", ") + ")"
-		case "RegExp":
-			return "tsgo.NewRegExp(" + strings.Join(args, ", ") + ")"
-		case "Array":
-			// new Array(n) builds a length-n array of holes; any other argument
-			// list behaves like an array literal. A generic type argument (new
-			// Array<T>(n)) is erased and does not affect the runtime result.
-			return "tsgo.NewArrayFromLength(" + strings.Join(args, ", ") + ")"
+		if lower, ok := builtins.ConstructorLower(n.Callee.Text); ok {
+			return lower + "(" + strings.Join(args, ", ") + ")"
 		}
 	}
 	if n.Callee != nil && n.Callee.Kind == hir.ExprIdentifier {
@@ -2714,13 +2837,6 @@ func assignment(e *emitter, target string, node *hir.Expr, value string) string 
 		return fmt.Sprintf("func() tsgo.Value { v := %s; tsgo.Set(%s, %s, v); return v }()", value, obj, key)
 	}
 	return fmt.Sprintf("func() tsgo.Value { %s = %s; return %s }()", target, value, target)
-}
-
-func capitalize(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 func formatFloat(v float64) string {

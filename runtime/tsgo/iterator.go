@@ -98,12 +98,13 @@ func iteratorStateNext(state *iteratorState) Value {
 			if sd, ok := raw.(*setData); ok {
 				index := state.index
 				state.index++
-				if index >= len(sd.items) {
+				items := sd.items.Items()
+				if index >= len(items) {
 					Set(result, String("value"), Undefined)
 					Set(result, String("done"), Bool(true))
 					return result
 				}
-				Set(result, String("value"), sd.items[index])
+				Set(result, String("value"), items[index].(Value))
 				Set(result, String("done"), Bool(false))
 				return result
 			}

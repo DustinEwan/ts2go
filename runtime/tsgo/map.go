@@ -1,24 +1,46 @@
 package tsgo
 
+import (
+	"github.com/DustinEwan/ts2go/runtime/prim"
+)
+
 // Map support. A Map is an ordinary tsgo Object whose ordered entries live in
 // private hidden storage, so enumeration, Get, and JSON never observe them.
+// The ordered storage itself is prim.OrderedMap (insertion order, replace-in-
+// place, SameValueZero key equality via a pluggable hook); the Value ABI
+// supplies mapSameValueZero so object-identity keys keep working.
 // Method lookup is dispatched through builtinMember via mapMember; the `size`
 // property is resolved in getMember via mapSize.
 
-type mapEntry struct {
-	key   Value
-	value Value
+// valueEquality adapts mapSameValueZero to prim's any-based equality hook.
+func valueEquality(a, b any) bool {
+	av, aok := a.(Value)
+	bv, bok := b.(Value)
+	if !aok || !bok {
+		return prim.SameValueZero(a, b)
+	}
+	return mapSameValueZero(av, bv)
 }
 
 type mapData struct {
-	entries []mapEntry
+	entries *prim.OrderedMap
 }
 
-// mapIndexOf returns the index of key using SameValueZero semantics (so NaN
-// matches NaN), or -1 when absent.
+func newMapData() *mapData {
+	return &mapData{entries: prim.NewOrderedMap(valueEquality)}
+}
+
+// mapIndexOf returns whether key is present using SameValueZero semantics (so
+// NaN matches NaN). Kept for call sites that only need membership.
 func (m *mapData) mapIndexOf(key Value) int {
-	for i, e := range m.entries {
-		if mapSameValueZero(e.key, key) {
+	if !m.entries.Has(key) {
+		return -1
+	}
+	// Position is only used for membership at call sites; return the index
+	// implied by insertion order.
+	keys := m.entries.Keys()
+	for i, k := range keys {
+		if kv, ok := k.(Value); ok && mapSameValueZero(kv, key) {
 			return i
 		}
 	}
@@ -26,7 +48,7 @@ func (m *mapData) mapIndexOf(key Value) int {
 }
 
 // mapLen returns the number of entries.
-func (m *mapData) mapLen() int { return len(m.entries) }
+func (m *mapData) mapLen() int { return m.entries.Len() }
 
 // mapSameValueZero is JavaScript's SameValueZero: strict equality except that
 // NaN equals NaN.
@@ -49,14 +71,14 @@ const mapHiddenKey = "@@ts2go-map"
 // NewMap creates a Map. An optional single iterable argument of [key, value]
 // pairs seeds the entries.
 func NewMap(entries ...Value) Value {
-	m := &mapData{}
+	m := newMapData()
 	if len(entries) == 1 {
 		seed := entries[0]
 		if arr := seed.Array(); arr != nil {
 			for i := 0; i < arr.length; i++ {
 				pair := arr.Get(i)
 				if p := pair.Array(); p != nil && p.length >= 2 {
-					m.entries = append(m.entries, mapEntry{key: p.Get(0), value: p.Get(1)})
+					m.entries.Set(p.Get(0), p.Get(1))
 				}
 			}
 		}
@@ -86,37 +108,27 @@ func mapMember(v Value, name string) (Value, bool) {
 	switch name {
 	case "set":
 		return Func(func(_ Value, args ...Value) Value {
-			key := Arg(args, 0)
-			value := Arg(args, 1)
-			if i := md.mapIndexOf(key); i >= 0 {
-				md.entries[i].value = value
-			} else {
-				md.entries = append(md.entries, mapEntry{key: key, value: value})
-			}
+			md.entries.Set(Arg(args, 0), Arg(args, 1))
 			return v
 		}), true
 	case "get":
 		return Func(func(_ Value, args ...Value) Value {
-			if i := md.mapIndexOf(Arg(args, 0)); i >= 0 {
-				return md.entries[i].value
+			if val, ok := md.entries.Get(Arg(args, 0)); ok {
+				return val.(Value)
 			}
 			return Undefined
 		}), true
 	case "has":
 		return Func(func(_ Value, args ...Value) Value {
-			return Bool(md.mapIndexOf(Arg(args, 0)) >= 0)
+			return Bool(md.entries.Has(Arg(args, 0)))
 		}), true
 	case "delete":
 		return Func(func(_ Value, args ...Value) Value {
-			if i := md.mapIndexOf(Arg(args, 0)); i >= 0 {
-				md.entries = append(md.entries[:i], md.entries[i+1:]...)
-				return Bool(true)
-			}
-			return Bool(false)
+			return Bool(md.entries.Delete(Arg(args, 0)))
 		}), true
 	case "clear":
 		return Func(func(_ Value, _ ...Value) Value {
-			md.entries = nil
+			md.entries.Clear()
 			return Undefined
 		}), true
 	case "keys":
@@ -130,8 +142,8 @@ func mapMember(v Value, name string) (Value, bool) {
 	case "entries":
 		return Func(func(_ Value, _ ...Value) Value {
 			out := NewArray()
-			for _, e := range md.entries {
-				out = arrayAppend(out, NewArray(e.key, e.value))
+			for _, e := range md.entries.Entries() {
+				out = arrayAppend(out, NewArray(e[0].(Value), e[1].(Value)))
 			}
 			return out
 		}), true
@@ -139,8 +151,8 @@ func mapMember(v Value, name string) (Value, bool) {
 		return Func(func(_ Value, args ...Value) Value {
 			fn := Arg(args, 0)
 			thisArg := Arg(args, 1)
-			for _, e := range md.entries {
-				CallValueOn(fn, thisArg, e.value, e.key, v)
+			for _, e := range md.entries.Entries() {
+				CallValueOn(fn, thisArg, e[1].(Value), e[0].(Value), v)
 			}
 			return Undefined
 		}), true
@@ -161,41 +173,52 @@ func arrayAppend(arr Value, value Value) Value {
 
 func mapIteratorValues(md *mapData, values bool) Value {
 	out := NewArray()
-	for _, e := range md.entries {
-		if values {
-			out = arrayAppend(out, e.value)
-		} else {
-			out = arrayAppend(out, e.key)
+	if values {
+		for _, val := range md.entries.Values() {
+			out = arrayAppend(out, val.(Value))
+		}
+	} else {
+		for _, key := range md.entries.Keys() {
+			out = arrayAppend(out, key.(Value))
 		}
 	}
 	return out
 }
+
 // --- Set -------------------------------------------------------------------
 
 type setData struct {
-	items []Value
+	items *prim.OrderedSet
+}
+
+func newSetData() *setData {
+	return &setData{items: prim.NewOrderedSet(valueEquality)}
 }
 
 const setHiddenKey = "@@ts2go-set"
 
 func (s *setData) setIndexOf(v Value) int {
-	for i, it := range s.items {
-		if mapSameValueZero(it, v) {
+	if !s.items.Has(v) {
+		return -1
+	}
+	items := s.items.Items()
+	for i, it := range items {
+		if iv, ok := it.(Value); ok && mapSameValueZero(iv, v) {
 			return i
 		}
 	}
 	return -1
 }
 
-func (s *setData) setLen() int { return len(s.items) }
+func (s *setData) setLen() int { return s.items.Len() }
 
 // NewSet creates a Set seeded from an optional iterable of values.
 func NewSet(values ...Value) Value {
-	s := &setData{}
+	s := newSetData()
 	if len(values) == 1 {
 		if arr := values[0].Array(); arr != nil {
 			for i := 0; i < arr.length; i++ {
-				s.items = append(s.items, arr.Get(i))
+				s.items.Add(arr.Get(i))
 			}
 		}
 	}
@@ -216,42 +239,35 @@ func setMember(v Value, name string) (Value, bool) {
 	switch name {
 	case "add":
 		return Func(func(_ Value, args ...Value) Value {
-			val := Arg(args, 0)
-			if sd.setIndexOf(val) < 0 {
-				sd.items = append(sd.items, val)
-			}
+			sd.items.Add(Arg(args, 0))
 			return v
 		}), true
 	case "has":
 		return Func(func(_ Value, args ...Value) Value {
-			return Bool(sd.setIndexOf(Arg(args, 0)) >= 0)
+			return Bool(sd.items.Has(Arg(args, 0)))
 		}), true
 	case "delete":
 		return Func(func(_ Value, args ...Value) Value {
-			if i := sd.setIndexOf(Arg(args, 0)); i >= 0 {
-				sd.items = append(sd.items[:i], sd.items[i+1:]...)
-				return Bool(true)
-			}
-			return Bool(false)
+			return Bool(sd.items.Delete(Arg(args, 0)))
 		}), true
 	case "clear":
 		return Func(func(_ Value, _ ...Value) Value {
-			sd.items = nil
+			sd.items.Clear()
 			return Undefined
 		}), true
 	case "values", "keys", "entries":
 		return Func(func(_ Value, _ ...Value) Value {
 			out := NewArray()
-			for _, it := range sd.items {
-				out = arrayAppend(out, it)
+			for _, it := range sd.items.Items() {
+				out = arrayAppend(out, it.(Value))
 			}
 			return out
 		}), true
 	case "forEach":
 		return Func(func(_ Value, args ...Value) Value {
 			fn := Arg(args, 0)
-			for _, it := range sd.items {
-				CallValueOn(fn, Arg(args, 1), it, it, v)
+			for _, it := range sd.items.Items() {
+				CallValueOn(fn, Arg(args, 1), it.(Value), it.(Value), v)
 			}
 			return Undefined
 		}), true

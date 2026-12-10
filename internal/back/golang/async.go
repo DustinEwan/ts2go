@@ -994,11 +994,49 @@ func isNamespaceIdentifier(n *hir.Expr) bool {
 	return false
 }
 
+// cloneExpr deep-copies an expression so the async spill machinery can
+// rewrite fields (spillField/spillList write through the clone) without
+// mutating the input HIR. A shallow copy shares child pointers and slice
+// backing arrays with the original, which leaks those rewrites back into the
+// program: a second emission over the same HIR would then observe the
+// desugared tree (resume identifiers instead of awaits) and emit references
+// to async wrappers that were never declared. Params/Body are left shared:
+// the spill paths never rewrite function signatures or bodies (ExprFunction
+// is passed through unchanged).
 func cloneExpr(n *hir.Expr) *hir.Expr {
 	if n == nil {
 		return nil
 	}
 	c := *n
+	c.Left = cloneExpr(n.Left)
+	c.Right = cloneExpr(n.Right)
+	c.Operand = cloneExpr(n.Operand)
+	c.Object = cloneExpr(n.Object)
+	c.Computed = cloneExpr(n.Computed)
+	c.Callee = cloneExpr(n.Callee)
+	c.Condition = cloneExpr(n.Condition)
+	c.WhenTrue = cloneExpr(n.WhenTrue)
+	c.WhenFalse = cloneExpr(n.WhenFalse)
+	if n.Args != nil {
+		c.Args = make([]*hir.Expr, len(n.Args))
+		for i, a := range n.Args {
+			c.Args[i] = cloneExpr(a)
+		}
+	}
+	if n.Elements != nil {
+		c.Elements = make([]*hir.Expr, len(n.Elements))
+		for i, e := range n.Elements {
+			c.Elements[i] = cloneExpr(e)
+		}
+	}
+	if n.Props != nil {
+		c.Props = make([]hir.Property, len(n.Props))
+		for i, p := range n.Props {
+			c.Props[i] = p
+			c.Props[i].Value = cloneExpr(p.Value)
+			c.Props[i].Key = cloneExpr(p.Key)
+		}
+	}
 	return &c
 }
 

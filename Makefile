@@ -1,4 +1,4 @@
-.PHONY: help deps fmt vet build test demo check coverage coverage-check coverage-parity explain sourcemap conformance bench bench-parity bench-report
+.PHONY: help deps fmt vet build test demo check coverage coverage-check coverage-parity explain sourcemap conformance bench bench-parity bench-report generate check-generated
 
 help:
 	@echo "deps   - install pinned TypeScript bridge dependency"
@@ -16,6 +16,8 @@ help:
 	@echo "bench-parity - compare Node jiti runs with generated Go binaries"
 	@echo "bench - run cold and warm benchmarks once"
 	@echo "bench-report - run benchmarks 5 times and write bench/RESULTS.md"
+	@echo "generate - regenerate derived artifacts (runtime catalog, support matrix)"
+	@echo "check-generated - fail if derived artifacts are stale"
 
 deps:
 	cd tools/tsapi && npm install --offline --no-audit --no-fund
@@ -66,3 +68,10 @@ bench:
 
 bench-report:
 	go test ./bench -run TestParity -bench . -benchmem -count=5
+
+generate:
+	go run ./tools/builtins-gen
+
+check-generated:
+	go run ./tools/builtins-gen
+	git diff --exit-code -- runtime/tsgo/catalog.go runtime/tsgo/dispatch.go docs/support-matrix.md
