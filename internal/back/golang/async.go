@@ -216,6 +216,49 @@ func blockHasAsyncExit(b *hir.Block) bool {
 	return false
 }
 
+// blockEmitsStraightLine reports whether a block's statements can be emitted
+// as straight-line code that falls through to the end of the enclosing
+// construct without suspending or returning early. A no-else if uses this to
+// emit its body and a single continuation after the if, instead of duplicating
+// the continuation inside the body and after it. Duplicating the continuation
+// compounds exponentially across sequential single-statement ifs (2^n copies
+// of the trailing code), which blew pi-insights' generated file past 100k lines.
+func blockEmitsStraightLine(b *hir.Block) bool {
+	if b == nil {
+		return true
+	}
+	for _, s := range b.Statements {
+		if !stmtEmitsStraightLine(s) {
+			return false
+		}
+	}
+	return true
+}
+
+// stmtEmitsStraightLine reports whether a single statement emits straight-line
+// code that falls through. Statements that return, throw, suspend on await, or
+// introduce control flow that does not fall through disqualify the block.
+func stmtEmitsStraightLine(s *hir.Stmt) bool {
+	if s == nil || stmtHasAwait(s) {
+		return false
+	}
+	switch s.Kind {
+	case hir.StmtReturn, hir.StmtThrow, hir.StmtBreak, hir.StmtContinue,
+		hir.StmtTry, hir.StmtForOf, hir.StmtSwitch:
+		return false
+	case hir.StmtIf:
+		// An if falls through only when neither branch has an early exit and
+		// both branches themselves emit straight-line code.
+		return blockEmitsStraightLine(s.Body) && (s.Else == nil || blockEmitsStraightLine(s.Else))
+	case hir.StmtWhile, hir.StmtDoWhile, hir.StmtFor:
+		return !stmtHasAsyncExit(s)
+	case hir.StmtVariable, hir.StmtExpression, hir.StmtImport, hir.StmtEmpty,
+		hir.StmtFunction, hir.StmtClass, hir.StmtEnum, hir.StmtTypeOnly:
+		return true
+	}
+	return false
+}
+
 func (a *asyncGen) blockOf(b *hir.Block, k func()) {
 	if b == nil {
 		k()
@@ -427,6 +470,19 @@ func (a *asyncGen) assign(name, value string) {
 
 func (a *asyncGen) ifStmt(s *hir.Stmt, k func()) {
 	a.spill(s.Condition, func(condition *hir.Expr) {
+		// A no-else if whose body emits straight-line code can rely on Go
+		// fall-through: emit the body, then a single continuation after the
+		// closing brace. Emitting the continuation inside the body as well
+		// duplicates it, and the duplication compounds across sequential ifs.
+		if s.Else == nil && blockEmitsStraightLine(s.Body) {
+			a.e.line("if tsgo.Truthy(%s) {", a.e.expr(condition))
+			a.e.indent++
+			a.blockOf(s.Body, func() {})
+			a.e.indent--
+			a.e.line("}")
+			k()
+			return
+		}
 		a.e.line("if tsgo.Truthy(%s) {", a.e.expr(condition))
 		a.e.indent++
 		a.blockOf(s.Body, k)
