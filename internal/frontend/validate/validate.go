@@ -33,6 +33,11 @@ type Decl struct {
 	File     string
 	Exported bool
 	Ambient  bool
+	// Imported marks a binding introduced by an import declaration. Member
+	// access and calls on such a receiver are lowered against the imported
+	// module's real implementation, so the validator must not gate them the way
+	// it gates built-in JS surface (TSG3002).
+	Imported bool
 }
 
 type Result struct {
@@ -479,12 +484,12 @@ func (w *walker) statement(n *frontendast.Node) {
 
 		if n.DefaultName != nil && symbolOf(n.DefaultName) != "" {
 			sym := symbolOf(n.DefaultName)
-			w.decls[sym] = Decl{Symbol: sym, Name: nodeName(n.DefaultName), Kind: DeclVariable, File: n.File}
+			w.decls[sym] = Decl{Symbol: sym, Name: nodeName(n.DefaultName), Kind: DeclVariable, File: n.File, Imported: true}
 		}
 		if n.NameNode != nil && symbolOf(n.NameNode) != "" {
 			// import * as Name — namespace binding; track the local symbol.
 			sym := symbolOf(n.NameNode)
-			w.decls[sym] = Decl{Symbol: sym, Name: nodeName(n.NameNode), Kind: DeclVariable, File: n.File}
+			w.decls[sym] = Decl{Symbol: sym, Name: nodeName(n.NameNode), Kind: DeclVariable, File: n.File, Imported: true}
 		}
 		for _, spec := range n.Named {
 			if spec.Kind != "ImportSpecifier" {
@@ -492,7 +497,7 @@ func (w *walker) statement(n *frontendast.Node) {
 				continue
 			}
 			if sym := symbolOf(declarationName(spec)); sym != "" {
-				w.decls[sym] = Decl{Symbol: sym, Name: nodeName(declarationName(spec)), Kind: DeclVariable, File: n.File}
+				w.decls[sym] = Decl{Symbol: sym, Name: nodeName(declarationName(spec)), Kind: DeclVariable, File: n.File, Imported: true}
 			}
 		}
 	case "ExportDeclaration":
@@ -1023,6 +1028,21 @@ func (w *walker) hasDeclaredMethod(name string) bool {
 	return false
 }
 
+// isImportedReceiver reports whether n refers to a binding introduced by an
+// import declaration. Member access and calls on such a receiver are lowered
+// against the imported module's real implementation, so they must not be gated
+// by the built-in JS surface allowlist.
+func (w *walker) isImportedReceiver(n *frontendast.Node) bool {
+	for n != nil && (n.Kind == "Parenthesized" || n.Kind == "TypeWrapper") {
+		n = n.Expression
+	}
+	if n == nil || n.Kind != "Identifier" || n.Symbol == "" {
+		return false
+	}
+	d, ok := w.decls[n.Symbol]
+	return ok && d.Imported
+}
+
 // isRegexReceiver reports whether a member receiver is a regex literal or a
 // value whose declared TypeScript type is RegExp.
 func isRegexReceiver(n *frontendast.Node) bool {
@@ -1071,12 +1091,14 @@ func (w *walker) call(n *frontendast.Node) {
 			return
 		}
 		if ns := namespaceOf(callee.Object); ns == "" {
-			typeText := ""
-			if callee.Object != nil {
-				typeText = callee.Object.TypeText
-			}
-			if !jsapi.Allows(typeText, callee.Name) && !w.hasDeclaredMethod(callee.Name) {
-				w.fail("TSG3002", callee, "method %q is unsupported", callee.Name)
+			if !w.isImportedReceiver(callee.Object) {
+				typeText := ""
+				if callee.Object != nil {
+					typeText = callee.Object.TypeText
+				}
+				if !jsapi.Allows(typeText, callee.Name) && !w.hasDeclaredMethod(callee.Name) {
+					w.fail("TSG3002", callee, "method %q is unsupported", callee.Name)
+				}
 			}
 		}
 		return
